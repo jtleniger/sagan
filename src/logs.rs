@@ -23,10 +23,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use loco_rs::config::Config;
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::time_range::TimeRange;
 
 /// Log records listed per page.
 pub const PAGE_SIZE: u64 = 50;
@@ -135,10 +137,8 @@ pub struct LogsQuery {
     pub page: u64,
     /// Inclusive minimum severity; `None` means every level.
     pub min_level: Option<LogLevel>,
-    /// Inclusive lower bound.
-    pub from: Option<DateTime<Utc>>,
-    /// Inclusive of the whole selected second.
-    pub to: Option<DateTime<Utc>>,
+    /// The shared UTC time range.
+    pub range: TimeRange,
 }
 
 impl LogsQuery {
@@ -149,8 +149,7 @@ impl LogsQuery {
         Self {
             page: params.page.unwrap_or(1).max(1),
             min_level: params.level.as_deref().and_then(LogLevel::parse_param),
-            from: params.from.as_deref().and_then(parse_datetime_local),
-            to: params.to.as_deref().and_then(parse_datetime_local),
+            range: TimeRange::from_params(params.from.as_deref(), params.to.as_deref()),
         }
     }
 }
@@ -216,9 +215,6 @@ impl LogSource {
 /// and a line that is not one is skipped.
 #[must_use]
 pub fn read_page(source: &LogSource, query: &LogsQuery) -> LogPage {
-    // "To" names a second, not an instant: `10:00:01` has to include everything up to
-    // `10:00:01.999…`.
-    let to_exclusive = query.to.map(|to| to + Duration::seconds(1));
     let mut entries = Vec::new();
     let mut truncated = false;
 
@@ -233,10 +229,7 @@ pub fn read_page(source: &LogSource, query: &LogsQuery) -> LogPage {
             if query.min_level.is_some_and(|min| entry.level < min) {
                 continue;
             }
-            if query.from.is_some_and(|from| entry.timestamp < from) {
-                continue;
-            }
-            if to_exclusive.is_some_and(|to| entry.timestamp >= to) {
+            if !query.range.contains(entry.timestamp) {
                 continue;
             }
 
@@ -378,15 +371,6 @@ fn parse_line(line: &str) -> Option<LogEntry> {
     })
 }
 
-/// `2026-09-26T10:00:00` (a `datetime-local` with `step="1"`) or `2026-09-26T10:00`
-/// (minute granularity). Treated as UTC.
-fn parse_datetime_local(value: &str) -> Option<DateTime<Utc>> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
-        .ok()
-        .map(|value| value.and_utc())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,8 +483,10 @@ mod tests {
         let page = read_page(
             &source(&dir),
             &LogsQuery {
-                from: parse_datetime_local("2026-09-26T10:00:00"),
-                to: parse_datetime_local("2026-09-26T10:00:01"),
+                range: TimeRange::from_params(
+                    Some("2026-09-26T10:00:00"),
+                    Some("2026-09-26T10:00:01"),
+                ),
                 ..query(1)
             },
         );
@@ -601,8 +587,8 @@ mod tests {
         let query = LogsQuery::from_params(&params);
         assert_eq!(query.page, 1);
         assert_eq!(query.min_level, None);
-        assert_eq!(query.from, None);
-        assert_eq!(query.to, None);
+        assert_eq!(query.range.from, None);
+        assert_eq!(query.range.to, None);
 
         let params = LogsParams {
             page: None,
@@ -613,11 +599,11 @@ mod tests {
         let query = LogsQuery::from_params(&params);
         assert_eq!(query.min_level, Some(LogLevel::Warn));
         assert_eq!(
-            query.from.map(|from| from.to_rfc3339()),
+            query.range.from.map(|from| from.to_rfc3339()),
             Some("2026-09-26T10:00:00+00:00".to_string())
         );
         assert_eq!(
-            query.to.map(|to| to.to_rfc3339()),
+            query.range.to.map(|to| to.to_rfc3339()),
             Some("2026-09-26T10:01:00+00:00".to_string())
         );
 
@@ -631,7 +617,7 @@ mod tests {
         let query = LogsQuery::from_params(&params);
         assert_eq!(query.page, 2);
         assert_eq!(query.min_level, None);
-        assert_eq!(query.from, None);
-        assert_eq!(query.to, None);
+        assert_eq!(query.range.from, None);
+        assert_eq!(query.range.to, None);
     }
 }

@@ -6,3 +6,5 @@ pub mod logs;
 pub mod system;
 
 pub mod configuration;
+
+pub mod captures;

@@ -1,0 +1,47 @@
+{% extends "layouts/app.html" %}
+
+{% block meta_title %}Captures · Sagan{% endblock %}
+
+{% block head %}
+{{ super() }}
+{# The shared UTC → reader's-zone rendering for every timestamp on the page, and the
+   shared conversion of the filter boundaries back into UTC on submit. #}
+<script defer src="/static/js/local-time.js"></script>
+<script defer src="/static/js/time-filter.js"></script>
+{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight">Captures</h1>
+<p class="mt-1 text-sm text-slate-600">Images written to {{ captures.dir }}. Times are shown in your local time zone.</p>
+
+<form method="get" action="/captures" data-time-filter class="mt-4 flex flex-wrap items-end gap-3">
+  {{ <list_time_boundaries prefix="captures" lower={captures.from} upper={captures.to} /> }}
+  <button type="submit"
+          class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Filter</button>
+  <a href="/captures"
+     class="rounded-md px-3 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-700">Reset</a>
+</form>
+
+{% if captures.entries | length == 0 %}
+<p class="mt-6 text-sm text-slate-600">
+  No captures match these filters. Nothing was read from {{ captures.dir }}.
+</p>
+{% else %}
+<div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+  {% for capture in captures.entries %}
+  <a href="{{ capture.view_url }}"
+     class="group block overflow-hidden rounded-lg border border-slate-200 bg-white hover:border-slate-300">
+    <img src="{{ capture.image_url }}"
+         alt="Capture at {{ capture.timestamp }}"
+         loading="lazy"
+         class="aspect-[4/3] w-full bg-slate-100 object-cover" />
+    <span class="block px-3 py-2 text-xs text-slate-600">
+      <time datetime="{{ capture.timestamp_utc }}" data-local-time>{{ capture.timestamp }}</time>
+    </span>
+  </a>
+  {% endfor %}
+</div>
+
+{{ <list_pager pager={captures.pager} /> }}
+{% endif %}
+{% endblock %}

@@ -1,11 +1,17 @@
-//! The Captures section: how often the camera takes a picture.
+//! The Captures section: how often the camera takes a picture, and the files
+//! it has written.
 //!
 //! The shape of the `captures` row's JSON payload and the rules the page's form enforces.
 //! `crate::models::app_settings` stores it; `crate::jobs::capture` reads the interval to
-//! decide which schedule slot a tick belongs to.
+//! decide which schedule slot a tick belongs to. The `/captures` page reads the
+//! capture directory's `<taken_at_ms>.jpg` files directly, with no database table.
+
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::time_range::TimeRange;
 
 /// The `section` value the Captures payload is stored under.
 pub const SECTION: &str = "captures";
@@ -23,6 +29,128 @@ pub const KINDS: [&str; 3] = ["every_minutes", "hourly", "daily_at"];
 #[serde(default)]
 pub struct CaptureSettings {
     pub interval: CaptureInterval,
+}
+
+/// Capture cards listed per page.
+pub const CAPTURES_PER_PAGE: u64 = 24;
+
+/// The query-string contract of `GET /captures`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CapturesParams {
+    pub page: Option<u64>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// [`CapturesParams`] after parsing: the filter and the page the reader actually uses.
+#[derive(Debug, Clone, Default)]
+pub struct CapturesQuery {
+    /// 1-based; 0 becomes 1.
+    pub page: u64,
+    /// The shared UTC time range.
+    pub range: TimeRange,
+}
+
+impl CapturesQuery {
+    /// Drops invalid values so a hand-edited URL still renders the captures.
+    #[must_use]
+    pub fn from_params(params: &CapturesParams) -> Self {
+        Self {
+            page: params.page.unwrap_or(1).max(1),
+            range: TimeRange::from_params(params.from.as_deref(), params.to.as_deref()),
+        }
+    }
+}
+
+/// One stored capture: its file name and the instant the name carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureEntry {
+    pub filename: String,
+    pub taken_at: DateTime<Utc>,
+}
+
+impl CaptureEntry {
+    /// The file's path inside `dir`; the name was validated when the entry was made.
+    #[must_use]
+    pub fn path(&self, dir: &Path) -> PathBuf {
+        dir.join(&self.filename)
+    }
+
+    /// Parses `<taken_at_ms>.jpg`; everything else is foreign to this page.
+    fn from_name(name: &str) -> Option<Self> {
+        let stem = name.strip_suffix(".jpg")?;
+        if stem.is_empty() || !stem.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let taken_at_ms = stem.parse::<i64>().ok()?;
+        let taken_at = DateTime::from_timestamp_millis(taken_at_ms)?;
+        Some(Self {
+            filename: name.to_string(),
+            taken_at,
+        })
+    }
+}
+
+/// One rendered page of captures, with the totals the pager needs.
+#[derive(Debug, Clone)]
+pub struct CapturePage {
+    pub entries: Vec<CaptureEntry>,
+    pub page: u64,
+    pub total_pages: u64,
+    pub total_items: u64,
+}
+
+/// Lists the valid capture files in `dir`, newest first, and slices out the
+/// requested page.
+///
+/// A missing or unreadable directory is an empty page, never an error: the page
+/// must still render before the first capture. Partial files (`.partial.jpg`),
+/// foreign names and files whose name is not a representable timestamp are
+/// skipped.
+#[must_use]
+pub fn read_page(dir: &Path, query: &CapturesQuery) -> CapturePage {
+    let mut entries = Vec::new();
+
+    if let Ok(read_dir) = std::fs::read_dir(dir) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some(capture) = CaptureEntry::from_name(name) else {
+                continue;
+            };
+            if query.range.contains(capture.taken_at) {
+                entries.push(capture);
+            }
+        }
+    }
+
+    entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.taken_at));
+
+    let total_items = entries.len() as u64;
+    let total_pages = total_items.div_ceil(CAPTURES_PER_PAGE).max(1);
+    let page = query.page.clamp(1, total_pages);
+    let page_offset = usize::try_from((page - 1) * CAPTURES_PER_PAGE).unwrap_or(usize::MAX);
+    let mut page_entries = entries.split_off(page_offset.min(entries.len()));
+    page_entries.truncate(usize::try_from(CAPTURES_PER_PAGE).unwrap_or(usize::MAX));
+
+    CapturePage {
+        entries: page_entries,
+        page,
+        total_pages,
+        total_items,
+    }
+}
+
+/// Finds one valid capture in `dir`, rejecting traversal and foreign file names.
+#[must_use]
+pub fn find(dir: &Path, filename: &str) -> Option<CaptureEntry> {
+    let entry = CaptureEntry::from_name(filename)?;
+    entry.path(dir).is_file().then_some(entry)
 }
 
 /// How often the camera takes a picture, stored as `{"kind": …}`.
@@ -494,5 +622,138 @@ mod tests {
             Some(utc(2026, 9, 28, 0, 0)),
             "hour 23 rolls to midnight rather than hour 24"
         );
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    fn fixture_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("sagan-captures-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn capture_ms(value: &str) -> i64 {
+        DateTime::parse_from_rfc3339(value)
+            .expect("the fixture timestamp should parse")
+            .timestamp_millis()
+    }
+
+    fn write_capture(dir: &Path, timestamp: &str, bytes: &[u8]) {
+        std::fs::create_dir_all(dir).expect("the fixture dir should be creatable");
+        let name = format!("{}.jpg", capture_ms(timestamp));
+        std::fs::write(dir.join(name), bytes).expect("the fixture capture should be writable");
+    }
+
+    fn query(page: u64) -> CapturesQuery {
+        CapturesQuery {
+            page,
+            ..CapturesQuery::default()
+        }
+    }
+
+    #[test]
+    fn lists_newest_first_and_ignores_foreign_or_partial_files() {
+        let dir = fixture_dir();
+        write_capture(&dir, "2026-09-26T10:00:00Z", b"old");
+        write_capture(&dir, "2026-09-26T10:02:00Z", b"new");
+        std::fs::write(dir.join("notes.txt"), b"foreign").expect("foreign file");
+        std::fs::write(dir.join("1790000000.partial.jpg"), b"partial").expect("partial file");
+        std::fs::write(dir.join("not-a-timestamp.jpg"), b"bad name").expect("bad name");
+
+        let page = read_page(&dir, &query(1));
+        let names: Vec<String> = page.entries.iter().map(|e| e.filename.clone()).collect();
+
+        assert_eq!(
+            names,
+            vec![
+                format!("{}.jpg", capture_ms("2026-09-26T10:02:00Z")),
+                format!("{}.jpg", capture_ms("2026-09-26T10:00:00Z")),
+            ]
+        );
+        assert_eq!(page.total_items, 2);
+        assert_eq!(page.total_pages, 1);
+    }
+
+    #[test]
+    fn filters_by_time_range_to_the_whole_to_second() {
+        let dir = fixture_dir();
+        write_capture(&dir, "2026-09-26T09:59:59Z", b"before");
+        write_capture(&dir, "2026-09-26T10:00:00.500Z", b"inside");
+        write_capture(&dir, "2026-09-26T10:00:01.500Z", b"after");
+
+        let page = read_page(
+            &dir,
+            &CapturesQuery {
+                page: 1,
+                range: TimeRange::from_params(
+                    Some("2026-09-26T10:00:00"),
+                    Some("2026-09-26T10:00:00"),
+                ),
+            },
+        );
+
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(
+            page.entries[0].taken_at,
+            DateTime::from_timestamp_millis(capture_ms("2026-09-26T10:00:00.500Z"))
+                .expect("valid instant")
+        );
+    }
+
+    #[test]
+    fn paginates_clamps_and_reports_totals() {
+        let dir = fixture_dir();
+        for minute in 0..26_u32 {
+            write_capture(&dir, &format!("2026-09-26T10:{minute:02}:00Z"), b"frame");
+        }
+
+        let first = read_page(&dir, &query(1));
+        assert_eq!(first.entries.len(), 24);
+        assert_eq!(first.total_items, 26);
+        assert_eq!(first.total_pages, 2);
+        assert_eq!(
+            first.entries[0].taken_at,
+            DateTime::parse_from_rfc3339("2026-09-26T10:25:00Z")
+                .expect("valid instant")
+                .with_timezone(&Utc)
+        );
+
+        let second = read_page(&dir, &query(2));
+        assert_eq!(second.entries.len(), 2);
+        assert_eq!(second.page, 2);
+
+        let clamped = read_page(&dir, &query(99));
+        assert_eq!(clamped.page, 2);
+        assert_eq!(clamped.entries.len(), 2);
+    }
+
+    #[test]
+    fn missing_directory_is_an_empty_page() {
+        let dir = fixture_dir();
+        let page = read_page(&dir, &query(1));
+
+        assert!(page.entries.is_empty());
+        assert_eq!(page.total_items, 0);
+        assert_eq!(page.total_pages, 1);
+    }
+
+    #[test]
+    fn find_rejects_traversal_foreign_names_and_missing_files() {
+        let dir = fixture_dir();
+        write_capture(&dir, "2026-09-26T10:00:00Z", b"frame");
+        let filename = format!("{}.jpg", capture_ms("2026-09-26T10:00:00Z"));
+
+        assert!(find(&dir, &filename).is_some());
+        for bad in [
+            "../secret.jpg",
+            "..%2Fsecret.jpg",
+            "notes.txt",
+            "1.partial.jpg",
+            "999999999999999999999.jpg",
+            "123.jpg",
+        ] {
+            assert!(find(&dir, bad).is_none(), "{bad} must not resolve");
+        }
     }
 }

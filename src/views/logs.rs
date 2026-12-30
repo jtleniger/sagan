@@ -1,7 +1,10 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::Serialize;
 
-use crate::logs::{LogEntry, LogPage, LogSource, LogsQuery};
+use crate::{
+    logs::{LogEntry, LogPage, LogSource, LogsQuery},
+    views::{pagination::PaginationView, time_filter::TimeBoundaryView},
+};
 
 /// One row of the `/logs` table.
 #[derive(Debug, Serialize)]
@@ -9,7 +12,7 @@ pub struct LogEntryView {
     /// `2026-09-26 10:00:00.123`, UTC — the text a reader without JavaScript keeps.
     pub timestamp: String,
     /// The same instant as `2026-09-26T10:00:00.123Z`, for the `<time datetime>` that
-    /// `static/js/logs.js` renders in the reader's own zone.
+    /// `static/js/local-time.js` renders in the reader's own zone.
     pub timestamp_utc: String,
     pub level: String,
     pub level_css: String,
@@ -24,9 +27,7 @@ pub struct LogEntryView {
 #[derive(Debug, Serialize)]
 pub struct LogsPageView {
     pub entries: Vec<LogEntryView>,
-    pub page: u64,
-    pub total_pages: u64,
-    pub total_items: u64,
+    pub pager: PaginationView,
     /// Older records exist on disk but are outside the scanned window.
     pub truncated: bool,
     /// The directory being read, so the page can name it — including when it is empty.
@@ -35,12 +36,8 @@ pub struct LogsPageView {
     /// The `<select>`'s value: `all` or a level keyword.
     pub level_value: String,
     /// The filter's two time boundaries.
-    pub from: LogsBoundaryView,
-    pub to: LogsBoundaryView,
-    pub prev_url: Option<String>,
-    pub next_url: Option<String>,
-    pub first_url: Option<String>,
-    pub last_url: Option<String>,
+    pub from: TimeBoundaryView,
+    pub to: TimeBoundaryView,
 }
 
 impl LogsPageView {
@@ -59,49 +56,18 @@ impl LogsPageView {
 
         Self {
             entries: entries.iter().map(LogEntryView::from).collect(),
-            page: current,
-            total_pages,
-            total_items,
+            pager: PaginationView::new(current, total_pages, total_items, |page| {
+                page_url(page, query)
+            }),
             truncated,
             dir: source.dir.display().to_string(),
             enabled: source.enabled,
             level_value: query
                 .min_level
                 .map_or_else(|| "all".to_string(), |level| level.param().to_string()),
-            from: query.from.into(),
-            to: query.to.into(),
-            prev_url: (current > 1).then(|| page_url(current - 1, query)),
-            next_url: (current < total_pages).then(|| page_url(current + 1, query)),
-            first_url: (current > 1).then(|| page_url(1, query)),
-            last_url: (current < total_pages).then(|| page_url(total_pages, query)),
+            from: query.range.from.into(),
+            to: query.range.to.into(),
         }
-    }
-}
-
-/// One end of the `/logs` time range: the two controls the reader edits, and the instant
-/// they stand for.
-///
-/// All three are UTC. `date` and `time` are the controls' initial values — what a reader
-/// without JavaScript sees, and what the script replaces with the same instant on their own
-/// clock. `utc` is the instant the script converts, and the value the boundary's hidden
-/// input starts with: the hidden input is the only part of the boundary that is submitted.
-#[derive(Debug, Default, Serialize)]
-pub struct LogsBoundaryView {
-    /// `2026-09-26`; empty when this end of the range is unset.
-    pub date: String,
-    /// `10:00:00`; empty when this end of the range is unset.
-    pub time: String,
-    /// `2026-09-26T10:00:00`; empty when this end of the range is unset.
-    pub utc: String,
-}
-
-impl From<Option<DateTime<Utc>>> for LogsBoundaryView {
-    fn from(value: Option<DateTime<Utc>>) -> Self {
-        value.map_or_else(Self::default, |value| Self {
-            date: value.format("%Y-%m-%d").to_string(),
-            time: value.format("%H:%M:%S").to_string(),
-            utc: value.format("%Y-%m-%dT%H:%M:%S").to_string(),
-        })
     }
 }
 
@@ -130,20 +96,15 @@ fn page_url(page: u64, query: &LogsQuery) -> String {
         url.push_str("&level=");
         url.push_str(level.param());
     }
-    if let Some(from) = query.from {
-        url.push_str("&from=");
-        url.push_str(&from.format("%Y-%m-%dT%H:%M:%S").to_string());
-    }
-    if let Some(to) = query.to {
-        url.push_str("&to=");
-        url.push_str(&to.format("%Y-%m-%dT%H:%M:%S").to_string());
-    }
+    query.range.push_query(&mut url);
 
     url
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, Utc};
+
     use super::*;
     use crate::logs::LogLevel;
 
@@ -177,8 +138,10 @@ mod tests {
         let query = LogsQuery {
             page: 2,
             min_level: Some(LogLevel::Warn),
-            from: Some(at("2026-09-26T10:00:00Z")),
-            to: None,
+            range: crate::time_range::TimeRange {
+                from: Some(at("2026-09-26T10:00:00Z")),
+                to: None,
+            },
         };
 
         let view = LogsPageView::new(&source(), page(120, 2), &query);
@@ -193,19 +156,19 @@ mod tests {
         assert_eq!(view.to.time, String::new());
         assert_eq!(view.to.utc, String::new());
         assert_eq!(
-            view.prev_url.as_deref(),
+            view.pager.prev_url.as_deref(),
             Some("/logs?page=1&level=warn&from=2026-09-26T10:00:00")
         );
         assert_eq!(
-            view.next_url.as_deref(),
+            view.pager.next_url.as_deref(),
             Some("/logs?page=3&level=warn&from=2026-09-26T10:00:00")
         );
         assert_eq!(
-            view.first_url.as_deref(),
+            view.pager.first_url.as_deref(),
             Some("/logs?page=1&level=warn&from=2026-09-26T10:00:00")
         );
         assert_eq!(
-            view.last_url.as_deref(),
+            view.pager.last_url.as_deref(),
             Some("/logs?page=3&level=warn&from=2026-09-26T10:00:00")
         );
     }
@@ -217,10 +180,10 @@ mod tests {
         assert_eq!(view.level_value, "all");
         assert_eq!(view.from.utc, "");
         assert_eq!(view.to.utc, "");
-        assert_eq!(view.prev_url, None);
-        assert_eq!(view.next_url, None);
-        assert_eq!(view.first_url, None);
-        assert_eq!(view.last_url, None);
+        assert_eq!(view.pager.prev_url, None);
+        assert_eq!(view.pager.next_url, None);
+        assert_eq!(view.pager.first_url, None);
+        assert_eq!(view.pager.last_url, None);
     }
 
     #[test]

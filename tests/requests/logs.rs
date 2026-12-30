@@ -94,7 +94,7 @@ async fn logs_renders_entries_and_filters_by_level() {
             "2026-09-26 10:02:00.000",
             // What the local-time script reads, and the script itself.
             r#"<time datetime="2026-09-26T10:02:00.000Z" data-local-time>"#,
-            r#"src="/static/js/logs.js""#,
+            r#"src="/static/js/time-filter.js""#,
         ] {
             assert!(
                 body.contains(expected),
