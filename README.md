@@ -45,7 +45,16 @@ The Pi camera driver runs the still-capture tool that Raspberry Pi OS ships —
 legacy `raspistill` — and reports `Unavailable` when no camera answers. It shells
 out rather than linking libcamera: the C++ ABI varies across Pi OS releases and
 the deploy cross-compiles, while the command-line tool is the supported interface
-and already writes the file the `Camera` trait expects.
+and already writes the file the `Camera` trait expects. Captures are tuned for an
+all-sky view: auto exposure stays on, biased to the `long` profile so a dark
+night sky gets longer exposures and lower gain while direct sun still settles,
+and white balance is pinned to `daylight` because the sky gives auto white
+balance no neutral reference. Captures use the binned `2304x1296` IMX708 mode
+for better low-light sensitivity and smaller files, and no autofocus flags are
+passed because the all-sky camera has a fixed-focus M12 lens. `-n` hides the
+preview window but still runs the tool's settle period before the capture.
+Legacy `raspistill` gets its equivalent `night` exposure and `sunny` white
+balance.
 
 To probe what the running build has without a browser, run:
 
