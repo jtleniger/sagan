@@ -32,20 +32,21 @@ not, read it directly — it is a normal markdown file.
 
 ## Before you call it done
 
-Run exactly what CI runs (`.github/workflows/ci.yaml`) — the plain
+Run the checks as Cargo aliases (`.cargo/config.toml`) — the plain
 `cargo clippy --all-targets -- -D warnings` from the stock Loco checklist does
-**not** match, because CI also enables the pedantic and nursery groups and
-`-D warnings` makes those deny rather than warn:
+**not** match, because `cargo lint` also enables the pedantic and nursery
+groups and `-D warnings` makes those deny rather than warn:
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic -W clippy::nursery -W rust-2018-idioms
-cargo test --all-features --all
+cargo style
+cargo lint
+cargo test-all
+./scripts/check.sh   # all three
 ```
 
-`--all-targets` is deliberately a superset of CI (it also lints `tests/` and
-examples); drop it for the literal CI invocation. If either file changes, the
-workflow wins — keep these three commands in sync with it.
+The `lint` alias omits `--all-targets`; add it locally to also lint `tests/` and
+examples. If `.cargo/config.toml` changes, the aliases win — keep these commands
+in sync with them.
 
 ## More
 

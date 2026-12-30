@@ -1,6 +1,9 @@
 [alias]
 loco = "run --"
 loco-tool = "run --"
+style = "fmt --all -- --check"
+lint = "clippy --all-features -- -D warnings -W clippy::pedantic -W clippy::nursery -W rust-2018-idioms"
+test-all = "test --all-features --all"
 
 # https://github.com/rust-lang/rust/issues/141626
 # (can be removed once link.exe is fixed)
