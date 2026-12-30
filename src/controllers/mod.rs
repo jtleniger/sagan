@@ -1,5 +1,7 @@
 pub mod auth;
 
+pub mod captures;
+
 pub mod configuration;
 
 pub mod dashboard;

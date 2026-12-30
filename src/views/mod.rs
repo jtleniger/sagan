@@ -1,6 +1,9 @@
+pub mod captures;
 pub mod configuration;
 pub mod dashboard;
 pub mod jobs;
 pub mod logs;
+pub mod pagination;
 pub mod system;
+pub mod time_filter;
 pub mod user;

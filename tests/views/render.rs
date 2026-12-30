@@ -98,6 +98,10 @@ fn renders_dashboard_inside_the_app_shell() {
         "expected the logs nav link from the shell, got: {rendered}"
     );
     assert!(
+        rendered.contains(r#"href="/captures""#),
+        "expected the captures nav link from the shell, got: {rendered}"
+    );
+    assert!(
         rendered.contains(r#"href="/system""#),
         "expected the system nav link from the shell, got: {rendered}"
     );
@@ -354,9 +358,15 @@ fn renders_logs_page_with_entries_and_pager() {
                         "message": "disk almost full",
                         "extra": r#"{"k":"v"}"#
                     }],
-                    "page": 2,
-                    "total_pages": 3,
-                    "total_items": 120,
+                    "pager": {
+                        "page": 2,
+                        "total_pages": 3,
+                        "total_items": 120,
+                        "prev_url": "/logs?page=1&level=warn",
+                        "next_url": "/logs?page=3&level=warn",
+                        "first_url": "/logs?page=1&level=warn",
+                        "last_url": "/logs?page=3&level=warn"
+                    },
                     "truncated": false,
                     "dir": "logs",
                     "enabled": true,
@@ -366,11 +376,7 @@ fn renders_logs_page_with_entries_and_pager() {
                         "time": "10:00:00",
                         "utc": "2026-09-26T10:00:00"
                     },
-                    "to": {"date": "", "time": "", "utc": ""},
-                    "prev_url": "/logs?page=1&level=warn",
-                    "next_url": "/logs?page=3&level=warn",
-                    "first_url": "/logs?page=1&level=warn",
-                    "last_url": "/logs?page=3&level=warn"
+                    "to": {"date": "", "time": "", "utc": ""}
                 }
             }),
         )
@@ -390,7 +396,7 @@ fn renders_logs_page_with_entries_and_pager() {
         r#"id="logs-from-date" aria-label="From date" value="2026-09-26""#,
         r#"id="logs-from-time" aria-label="From time" step="1" value="10:00:00""#,
         r#"id="logs-from-utc" name="from" value="2026-09-26T10:00:00">"#,
-        r#"src="/static/js/logs.js""#,
+        r#"src="/static/js/time-filter.js""#,
         // The pager keeps the active filters, HTML-escaped in the attribute.
         r#"href="/logs?page=3&amp;level=warn""#,
         r#"href="/logs?page=1&amp;level=warn""#,
@@ -427,19 +433,21 @@ fn renders_logs_empty_state() {
                 "active": "logs",
                 "logs": {
                     "entries": [],
-                    "page": 1,
-                    "total_pages": 1,
-                    "total_items": 0,
+                    "pager": {
+                        "page": 1,
+                        "total_pages": 1,
+                        "total_items": 0,
+                        "prev_url": null,
+                        "next_url": null,
+                        "first_url": null,
+                        "last_url": null
+                    },
                     "truncated": false,
                     "dir": "logs",
                     "enabled": false,
                     "level_value": "all",
                     "from": {"date": "", "time": "", "utc": ""},
-                    "to": {"date": "", "time": "", "utc": ""},
-                    "prev_url": null,
-                    "next_url": null,
-                    "first_url": null,
-                    "last_url": null
+                    "to": {"date": "", "time": "", "utc": ""}
                 }
             }),
         )
@@ -453,6 +461,150 @@ fn renders_logs_empty_state() {
         rendered.contains("File logging is disabled"),
         "expected the disabled-logger note, got: {rendered}"
     );
+}
+
+#[test]
+fn renders_captures_page_with_grid_and_pager() {
+    let view = engine();
+
+    let rendered = view
+        .render(
+            "captures/index.html",
+            data!({
+                "user": {"pid": "p", "name": "Test User", "email": "t@example.com"},
+                "active": "captures",
+                "captures": {
+                    "entries": [{
+                        "filename": "1790557200000.jpg",
+                        "timestamp": "2026-09-27 12:00:00 UTC",
+                        "timestamp_utc": "2026-09-27T12:00:00Z",
+                        "view_url": "/captures/1790557200000.jpg",
+                        "image_url": "/captures/1790557200000.jpg/image",
+                        "download_url": "/captures/1790557200000.jpg/download"
+                    }],
+                    "pager": {
+                        "page": 2,
+                        "total_pages": 3,
+                        "total_items": 50,
+                        "prev_url": "/captures?page=1&from=2026-09-26T10:00:00",
+                        "next_url": "/captures?page=3&from=2026-09-26T10:00:00",
+                        "first_url": "/captures?page=1&from=2026-09-26T10:00:00",
+                        "last_url": "/captures?page=3&from=2026-09-26T10:00:00"
+                    },
+                    "dir": "captures",
+                    "from": {
+                        "date": "2026-09-26",
+                        "time": "10:00:00",
+                        "utc": "2026-09-26T10:00:00"
+                    },
+                    "to": {"date": "", "time": "", "utc": ""}
+                }
+            }),
+        )
+        .expect("captures view should render");
+
+    for expected in [
+        // The sidebar link and active page.
+        r#"href="/captures""#,
+        r#"class="block rounded-md px-3 py-2 text-sm font-medium bg-slate-100 text-slate-900">Captures</a>"#,
+        "Images written to captures.",
+        // The grid cell links to the larger view and displays the image and local-time hook.
+        r#"href="/captures/1790557200000.jpg""#,
+        r#"src="/captures/1790557200000.jpg/image""#,
+        r#"<time datetime="2026-09-27T12:00:00Z" data-local-time>2026-09-27 12:00:00 UTC</time>"#,
+        // The shared filter boundary and script.
+        r#"id="captures-from" data-utc="2026-09-26T10:00:00" data-time-boundary"#,
+        r#"id="captures-from-date" aria-label="From date" value="2026-09-26""#,
+        r#"id="captures-from-time" aria-label="From time" step="1" value="10:00:00""#,
+        r#"id="captures-from-utc" name="from" value="2026-09-26T10:00:00">"#,
+        r#"src="/static/js/time-filter.js""#,
+        // The shared pager keeps the active filter and uses the logs page's count wording.
+        r#"href="/captures?page=3&amp;from=2026-09-26T10:00:00""#,
+        "Page 2 of 3",
+        "50 entries",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "expected {expected:?} in the rendered page, got: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn renders_captures_empty_state() {
+    let view = engine();
+
+    let rendered = view
+        .render(
+            "captures/index.html",
+            data!({
+                "user": {"pid": "p", "name": "Test User", "email": "t@example.com"},
+                "active": "captures",
+                "captures": {
+                    "entries": [],
+                    "pager": {
+                        "page": 1,
+                        "total_pages": 1,
+                        "total_items": 0,
+                        "prev_url": null,
+                        "next_url": null,
+                        "first_url": null,
+                        "last_url": null
+                    },
+                    "dir": "captures",
+                    "from": {"date": "", "time": "", "utc": ""},
+                    "to": {"date": "", "time": "", "utc": ""}
+                }
+            }),
+        )
+        .expect("empty captures view should render");
+
+    assert!(
+        rendered.contains("No captures match these filters."),
+        "expected the empty state, got: {rendered}"
+    );
+    assert!(
+        rendered.contains("Nothing was read from captures."),
+        "expected the empty state to name the directory, got: {rendered}"
+    );
+}
+
+#[test]
+fn renders_capture_detail_page_with_download() {
+    let view = engine();
+
+    let rendered = view
+        .render(
+            "captures/show.html",
+            data!({
+                "user": {"pid": "p", "name": "Test User", "email": "t@example.com"},
+                "active": "captures",
+                "capture": {
+                    "filename": "1790557200000.jpg",
+                    "timestamp": "2026-09-27 12:00:00 UTC",
+                    "timestamp_utc": "2026-09-27T12:00:00Z",
+                    "view_url": "/captures/1790557200000.jpg",
+                    "image_url": "/captures/1790557200000.jpg/image",
+                    "download_url": "/captures/1790557200000.jpg/download"
+                }
+            }),
+        )
+        .expect("capture detail view should render");
+
+    for expected in [
+        r#"href="/captures""#,
+        r#"src="/captures/1790557200000.jpg/image""#,
+        r#"href="/captures/1790557200000.jpg/download""#,
+        r#"<time datetime="2026-09-27T12:00:00Z" data-local-time>2026-09-27 12:00:00 UTC</time>"#,
+        "Download JPEG",
+        "1790557200000.jpg",
+        r#"src="/static/js/local-time.js""#,
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "expected {expected:?} in the capture detail page, got: {rendered}"
+        );
+    }
 }
 
 #[test]

@@ -12,4 +12,5 @@ pub mod logs;
 pub mod models;
 pub mod monitor;
 pub mod tasks;
+pub mod time_range;
 pub mod views;

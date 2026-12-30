@@ -63,8 +63,9 @@ A page's context contract with the shell is two keys:
 ```
 
 `user` is `views::user::UserView`; `active` is the nav key (`"dashboard"`,
-`"system"`, `"logs"`, `"jobs"`, `"configuration"`) that `layouts/app.html` compares to
-highlight the current link. Pages that render through the shell must pass both.
+`"system"`, `"captures"`, `"logs"`, `"jobs"`, `"configuration"`) that
+`layouts/app.html` compares to highlight the current link. Pages that render
+through the shell must pass both.
 
 Tera 2 resolves `{% extends %}` and `{% block %}` when templates are **loaded**,
 so a child whose parent does not exist (or a block it never defines) fails at
@@ -180,13 +181,13 @@ in a plain `<style>` — an unlayered rule outranks every utility class.
 the backend stores, filters on, or renders is UTC, and so are the `?from=`/`?to=`
 values it parses. Showing them locally, and converting back before the form is
 submitted, is the browser's job; `assets/static/js/local-time.js` renders the
-server's instants in the reader's zone, `assets/static/js/logs.js` converts a form
-boundary back, and these are the three hooks:
+server's instants in the reader's zone, `assets/static/js/time-filter.js` converts
+a form boundary back, and these are the three hooks:
 
 |Markup|Contract|
 |---|---|
 |`<time datetime="…Z" data-local-time>UTC text</time>`|`datetime` carries the instant; the script rewrites the text in the reader's locale and puts the instant in `title`. The UTC text is the fallback for a reader without the script.|
-|A group with an `id` and `data-utc="YYYY-MM-DDTHH:MM:SS"`|The reader-facing half of a filter boundary: a `-date` and a `-time` input, which the script fills from `data-utc` on the reader's own clock, and a `-utc` input, which is the only part of the boundary submitted. All three are found by the group's `id` plus that suffix.|
+|A form with `data-time-filter` containing groups with an `id`, `data-time-boundary` and `data-utc="YYYY-MM-DDTHH:MM:SS"`|The reader-facing half of a filter boundary: a `-date` and a `-time` input, which the script fills from `data-utc` on the reader's own clock, and a `-utc` input, which is the only part of the boundary submitted. All three are found by the group's `id` plus that suffix.|
 |The `-utc` input (`<input type="hidden" name="from">`)|Starts holding the server's UTC instant, so the range survives a submit of the form's other fields with or without the script. On submit the script rewrites it from the two controls — or empties it, which is what clears the filter — so exactly one `from`/`to` reaches the query string.|
 
 `local-time.js` runs on page load and again on htmx's `htmx:afterSwap`: a polled
@@ -204,4 +205,8 @@ to read as UTC.
 A DTO backing such a page therefore carries both ends of the instant:
 `LogEntryView::timestamp` (UTC text, the fallback) and
 `LogEntryView::timestamp_utc` (RFC 3339, what the script reads) — and, for a
-boundary, `LogsBoundaryView`'s `date`/`time`/`utc`.
+boundary, `TimeBoundaryView`'s `date`/`time`/`utc`.
+
+Logs and Captures share `assets/views/shared/time_filter.html` for the boundary
+markup and `assets/views/shared/pager.html` for the pager and entry count, so
+their filter and pagination controls cannot drift apart.

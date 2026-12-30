@@ -1,0 +1,15 @@
+{# The pager shared by the Logs and Captures pages: first/previous, the page and
+   entry count, then next/last. The count wording is the same on both pages. #}
+{% component list_pager(pager) %}
+<div class="mt-4 flex items-center gap-3 text-sm">
+  {% if pager.first_url %}
+  <a class="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50" href="{{ pager.first_url }}">First</a>
+  <a class="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50" href="{{ pager.prev_url }}">Previous</a>
+  {% endif %}
+  <span class="text-slate-600">Page {{ pager.page }} of {{ pager.total_pages }} · {{ pager.total_items }} entries</span>
+  {% if pager.next_url %}
+  <a class="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50" href="{{ pager.next_url }}">Next</a>
+  <a class="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50" href="{{ pager.last_url }}">Last</a>
+  {% endif %}
+</div>
+{% endcomponent %}

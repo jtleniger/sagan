@@ -1,0 +1,35 @@
+{# The shared From/To boundary controls for list pages.
+
+   Each boundary is a group of three controls: the date and time the reader edits,
+   and the hidden one that is the only part actually submitted. The group is what
+   `static/js/time-filter.js` finds by `[data-time-boundary]`; its parts are the
+   group's id plus `-date`, `-time` and `-utc`.
+
+   The hidden control starts enabled, holding the server's UTC instant, so the
+   range survives a submit of the form's other fields with or without the script.
+   The visible controls carry no name: the script rewrites the hidden instant from
+   them on submit, and a reader without the script keeps the UTC values the server
+   rendered. Two controls rather than one `datetime-local`, because Firefox gives a
+   `datetime-local` no time picker. #}
+{% component list_time_boundaries(prefix, lower, upper) %}
+<fieldset id="{{ prefix }}-from" data-utc="{{ lower.utc }}" data-time-boundary class="min-w-0">
+  <legend class="text-xs font-medium text-slate-600">From</legend>
+  <div class="mt-1 flex items-center gap-1">
+    <input type="date" id="{{ prefix }}-from-date" aria-label="From date" value="{{ lower.date }}"
+           class="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-700">
+    <input type="time" id="{{ prefix }}-from-time" aria-label="From time" step="1" value="{{ lower.time }}"
+           class="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-700">
+    <input type="hidden" id="{{ prefix }}-from-utc" name="from" value="{{ lower.utc }}">
+  </div>
+</fieldset>
+<fieldset id="{{ prefix }}-to" data-utc="{{ upper.utc }}" data-time-boundary class="min-w-0">
+  <legend class="text-xs font-medium text-slate-600">To</legend>
+  <div class="mt-1 flex items-center gap-1">
+    <input type="date" id="{{ prefix }}-to-date" aria-label="To date" value="{{ upper.date }}"
+           class="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-700">
+    <input type="time" id="{{ prefix }}-to-time" aria-label="To time" step="1" value="{{ upper.time }}"
+           class="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-700">
+    <input type="hidden" id="{{ prefix }}-to-utc" name="to" value="{{ upper.utc }}">
+  </div>
+</fieldset>
+{% endcomponent %}
