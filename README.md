@@ -136,6 +136,20 @@ failed run consumed its slot, so it is not retried until the next slot. History 
 kept for 30 days. The prune at the end of each dispatch always keeps the newest
 row per job because deleting it would make the job fire on the very next tick.
 
+## Local checks
+
+The checks that used to run in CI are Cargo aliases in `.cargo/config.toml`:
+
+```sh
+cargo style        # cargo fmt --all -- --check
+cargo lint         # clippy with pedantic, nursery, and -D warnings
+cargo test-all     # cargo test --all-features --all
+./scripts/check.sh # style, then clippy, then test
+```
+
+`cargo lint` is not named `clippy` because Cargo rejects aliases that shadow
+built-in commands.
+
 ## Templates
 
 Pages live in `assets/views/` and extend the shell in
