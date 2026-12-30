@@ -18,7 +18,7 @@ pub const DEFAULT_DIR: &str = "/tmp/sagan/live";
 /// The newest frame younger than this (the server's side of the cadence) is reused instead of
 /// captured again, so two tabs polling at once frame once.
 ///
-/// It is *shorter* than the card's poll interval (`dashboard/_live.html`'s `every 15s`), so a poll
+/// It is *shorter* than the card's poll interval (`static/js/live.js`'s 15 s), so a poll
 /// with the frame already at the age of the interval still captures a new one.
 pub const REFRESH_MS: i64 = 10_000;
 

@@ -98,10 +98,14 @@ async fn dashboard_renders_the_signed_in_user() {
             "expected the dashboard nav link, got: {body}"
         );
         for expected in [
-            // Live: the poll target, and the placeholder with no frame yet.
+            // Live: paused by default, with the poll target and resume button, and the
+            // placeholder with no frame yet.
             r#"id="live-view""#,
             r#"hx-get="/live""#,
-            r#"hx-trigger="every 15s""#,
+            r#"hx-trigger="none""#,
+            r#"data-live-state="paused""#,
+            r#"data-live-toggle"#,
+            r#"src="/static/js/live.js""#,
             r#"src="/static/img/no-capture-available.svg""#,
             "Waiting for the first frame from the camera.",
             // Status: name and badge text for the tiles the controller supplies.
@@ -167,7 +171,8 @@ async fn live_captures_a_frame_and_serves_it() {
         for expected in [
             r#"id="live-view""#,
             r#"hx-get="/live""#,
-            r#"hx-trigger="every 15s""#,
+            r#"hx-trigger="none""#,
+            r#"data-live-toggle"#,
             r#"src="/live/image?at="#,
         ] {
             assert!(

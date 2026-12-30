@@ -37,7 +37,8 @@ async fn index(
     )
 }
 
-/// `GET /live` — the Live card's fragment, htmx-swapped every 15 s (`dashboard/_live.html`).
+/// `GET /live` — the Live card's fragment, polled by `static/js/live.js` while resumed
+/// (`dashboard/_live.html`).
 ///
 /// Deliberately does not resolve the user row (that would be a query per poll), the way
 /// `/system/metrics` does not.

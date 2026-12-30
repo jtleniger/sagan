@@ -1,10 +1,19 @@
-{# Polls itself: the interval must stay longer than `live::REFRESH_MS` (10 s), so a poll frames a
-   new capture rather than reusing the last one. #}
+{# Starts paused: hx-trigger="none" keeps htmx from polling (or capturing) until
+   static/js/live.js resumes the card. Its 15 s interval must stay longer than
+   `live::REFRESH_MS` (10 s), so a poll frames a new capture rather than reusing the last one. #}
 <figure id="live-view"
         hx-get="/live"
-        hx-trigger="every 15s"
+        hx-trigger="none"
         hx-swap="outerHTML"
+        data-live-state="paused"
         class="mt-3">
+  <div class="mb-2 flex items-center justify-between gap-3">
+    <span class="text-xs font-medium text-slate-500" data-live-status>Paused</span>
+    <button type="button"
+            data-live-toggle
+            aria-label="Resume live view"
+            class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Resume</button>
+  </div>
   {% if live.frame %}
   <img src="/live/image?at={{ live.frame.taken_at_ms }}"
        alt="Live view from the camera"
