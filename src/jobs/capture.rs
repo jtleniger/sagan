@@ -1,7 +1,7 @@
 //! `CaptureJob` — takes one still image from the camera and writes it to a file.
 //!
 //! The destination is `settings.capture.dir`; the camera driver only writes the file, the way the
-//! Pi's `libcamera-*` command-line tools do. Its cadence is the Captures interval saved on the
+//! Pi's `rpicam-still` / `libcamera-still` command-line tools do. Its cadence is the Captures interval saved on the
 //! Configuration page, so the *stored* interval drives the schedule: a scheduler cron expression
 //! is static YAML and cannot.
 
