@@ -136,6 +136,58 @@ failed run consumed its slot, so it is not retried until the next slot. History 
 kept for 30 days. The prune at the end of each dispatch always keeps the newest
 row per job because deleting it would make the job fire on the very next tick.
 
+## Deploy to a Raspberry Pi
+
+`scripts/deploy.sh` builds a release binary on this machine and installs it on a
+Raspberry Pi over SSH. The Pi needs SSH and sudo. It does not need Rust or a
+compiler.
+
+The script detects the architecture of the Pi. A Pi 3B with 64-bit Raspberry Pi
+OS uses `aarch64-unknown-linux-gnu`. The 32-bit system uses
+`armv7-unknown-linux-gnueabihf`.
+
+Install `cargo-zigbuild` and Zig on this machine before the first deploy:
+
+```sh
+cargo install cargo-zigbuild
+# Install Zig from https://ziglang.org/download/ and put `zig` on PATH.
+```
+
+Run a deploy with the SSH target:
+
+```sh
+./scripts/deploy.sh pi@raspberrypi.local
+DEPLOY_HOST=pi@192.168.1.50 ./scripts/deploy.sh
+DEPLOY_HOSTNAME=sagan.lan ./scripts/deploy.sh pi@192.168.1.50
+```
+
+SSH asks for credentials on the first connection. The script reuses that
+connection for the upload and install. `sudo` on the Pi can ask for another
+password. `DEPLOY_HOSTNAME` sets the browser host in the generated `HOST`
+value. The script uses the host part of the SSH target when `DEPLOY_HOSTNAME`
+is unset. `DEPLOY_TARGET` overrides the detected Rust target triple.
+
+The first deploy creates these paths:
+
+|Path|Contents|
+|---|---|
+|`/opt/sagan/`|The binary, `assets/`, and `config/production.yaml`. Owned by root.|
+|`/var/lib/sagan/`|`sagan.sqlite`, `captures/`, and `logs/`. Owned by the `sagan` user.|
+|`/etc/sagan/sagan.env`|Generated secrets and runtime values. Owned by `root:sagan`, mode `0640`.|
+|`/etc/systemd/system/sagan.service`|Runs the web server and scheduler at boot as the `sagan` user.|
+
+The service runs `/opt/sagan/sagan start --all --environment production`. It
+listens on port 5150 by default. Migrations run at startup. The service user
+joins the `video`, `render`, `i2c`, `gpio`, `spi`, and `dialout` groups when
+those groups exist on the Pi.
+
+Each deploy replaces the binary, templates, and production configuration. It
+keeps the database, captures, logs, and `sagan.env`. The script prints the
+service status and the last log lines when the health check fails.
+
+To change a runtime value, edit `/etc/sagan/sagan.env` on the Pi and run the
+deploy again. Read the service journal with `journalctl -u sagan -f`.
+
 ## Local checks
 
 The checks that used to run in CI are Cargo aliases in `.cargo/config.toml`:

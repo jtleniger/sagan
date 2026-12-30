@@ -1,0 +1,29 @@
+[Unit]
+Description=sagan web application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sagan
+Group=sagan
+WorkingDirectory=/opt/sagan
+EnvironmentFile=/etc/sagan/sagan.env
+ExecStart=/opt/sagan/sagan start --all --environment production --no-banner
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+
+# Writable state lives outside the root-owned application directory.
+StateDirectory=sagan
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/sagan
+UMask=0027
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

@@ -32,7 +32,9 @@ logger:
     level: <%= get_env(name="LOG_LEVEL", default="info") %>
     format: json
     rotation: daily
-    dir: logs
+    # The service runs from a read-only application directory, so the deploy
+    # script points this at /var/lib/sagan/logs through LOG_DIR.
+    dir: <%= get_env(name="LOG_DIR", default="logs") %>
     filename_prefix: sagan
     filename_suffix: log
     max_log_files: 7
@@ -160,7 +162,8 @@ settings:
   capture:
     # Where the capture job writes the camera's JPEGs. Relative paths resolve against the
     # process working directory; the directory is created when it is missing.
-    dir: captures
+    # The deploy script points this at /var/lib/sagan/captures through CAPTURE_DIR.
+    dir: <%= get_env(name="CAPTURE_DIR", default="captures") %>
   live:
     # The front page's Live card: where a poll's capture is written. `/tmp` is scratch — the
     # directory is pruned to the newest frames and nothing here is backed up.
