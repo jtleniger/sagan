@@ -92,14 +92,74 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Runs one capture: `-n` suppresses the preview on a headless device, and `-o` names the file.
+/// The binned IMX708 sensor mode: 2x2 binning improves low-light sensitivity over full 12 MP
+/// and keeps the JPEGs small enough for frequent captures.
+const CAPTURE_WIDTH: &str = "2304";
+const CAPTURE_HEIGHT: &str = "1296";
+
+/// Which command-line dialect the resolved tool speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    /// `rpicam-still` and `libcamera-still`: the libcamera option names.
+    Libcamera,
+    /// Legacy `raspistill`, which uses different names for the same intent.
+    Legacy,
+}
+
+impl Flavor {
+    fn of(tool: &Path) -> Self {
+        if tool.file_name().is_some_and(|name| name == "raspistill") {
+            Self::Legacy
+        } else {
+            Self::Libcamera
+        }
+    }
+
+    /// The arguments for one all-sky capture.
+    ///
+    /// No `--shutter` or `--gain` is passed: those would turn auto exposure off. `-n` only hides
+    /// the preview window; the tool still runs its settle period (libcamera's default 5 s
+    /// timeout) so the AE/AWB algorithms see frames before the capture. `--exposure long` biases
+    /// auto exposure toward longer shutter times and lower gain for a dark night sky while still
+    /// settling on short frames in daylight. `--awb daylight` pins white balance because a mostly
+    /// uniform night sky gives auto white balance no neutral reference.
+    const fn capture_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Libcamera => &[
+                "-n",
+                "--width",
+                CAPTURE_WIDTH,
+                "--height",
+                CAPTURE_HEIGHT,
+                "--exposure",
+                "long",
+                "--awb",
+                "daylight",
+            ],
+            // raspistill calls the long-exposure AE preset `night` and daylight `sunny`.
+            Self::Legacy => &[
+                "-n",
+                "--width",
+                CAPTURE_WIDTH,
+                "--height",
+                CAPTURE_HEIGHT,
+                "--exposure",
+                "night",
+                "--awb",
+                "sunny",
+            ],
+        }
+    }
+}
+
+/// Runs one capture with the configured all-sky flags; `-o` names the file.
 fn run_capture(tool: &Path, output: &Path) -> Result<(), HardwareError> {
     // Remove any previous file first so a success cannot be an old frame, and a failure cannot
     // leave one behind.
     let _ = std::fs::remove_file(output);
 
     let result = Command::new(tool)
-        .arg("-n")
+        .args(Flavor::of(tool).capture_args())
         .arg("-o")
         .arg(output)
         .output()
@@ -213,6 +273,79 @@ printf '\377\330fake\377\331' > "$out""#,
             assert_eq!(bytes, [0xFF, 0xD8, b'f', b'a', b'k', b'e', 0xFF, 0xD9]);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[tokio::test]
+    async fn capture_pins_long_exposure_and_daylight_awb_while_keeping_auto_exposure() {
+        #[cfg(unix)]
+        {
+            let dir = scratch("pi-camera-args");
+            let tool = fake_tool(
+                &dir,
+                r#"out=
+flags=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    *) flags="$flags $1"; shift ;;
+  esac
+done
+printf '%s' "${flags# }" > "$out.args"
+printf '\377\330fake\377\331' > "$out""#,
+            );
+            let camera = PiCamera { tool: Some(tool) };
+            let output_dir = dir.join("frames");
+
+            camera
+                .capture(&output_dir, "frame.jpg")
+                .await
+                .expect("the fake tool writes the named file");
+
+            let args = std::fs::read_to_string(output_dir.join("frame.jpg.args"))
+                .expect("the fake tool records its arguments");
+            assert_eq!(
+                args,
+                "-n --width 2304 --height 1296 --exposure long --awb daylight"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn legacy_raspistill_uses_its_own_exposure_and_awb_names() {
+        assert_eq!(Flavor::of(Path::new("/usr/bin/raspistill")), Flavor::Legacy);
+        assert_eq!(
+            Flavor::of(Path::new("/usr/bin/rpicam-still")),
+            Flavor::Libcamera
+        );
+        assert_eq!(
+            Flavor::Libcamera.capture_args(),
+            [
+                "-n",
+                "--width",
+                "2304",
+                "--height",
+                "1296",
+                "--exposure",
+                "long",
+                "--awb",
+                "daylight"
+            ]
+        );
+        assert_eq!(
+            Flavor::Legacy.capture_args(),
+            [
+                "-n",
+                "--width",
+                "2304",
+                "--height",
+                "1296",
+                "--exposure",
+                "night",
+                "--awb",
+                "sunny"
+            ]
+        );
     }
 
     #[tokio::test]
