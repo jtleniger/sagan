@@ -1,5 +1,5 @@
-//! The hardware bundle `Hooks::after_context` registers: on this machine every subsystem in it
-//! is the mock, which is exactly what `settings.hardware.driver: auto` resolves to here.
+//! The hardware bundle `Hooks::after_context` registers: `config/test.yaml` forces
+//! `settings.hardware.driver: mock`, so every subsystem is the mock on every host.
 
 use loco_rs::testing::prelude::*;
 use sagan::{

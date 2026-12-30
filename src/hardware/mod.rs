@@ -1,9 +1,10 @@
 //! The Raspberry Pi subsystems — a PWM case fan, an I2C BME280, the camera — behind traits the
 //! rest of the app holds without a Pi under it.
 //!
-//! Every host the app runs on gets a [`Hardware`] bundle: on a Pi (once `src/hardware/pi.rs`
-//! exists) the real drivers, everywhere else the mock in [`mock`]. `Hooks::after_context` builds
-//! it once and puts it in `shared_store`; [`Hardware::of`] is the only reader.
+//! Every host the app runs on gets a [`Hardware`] bundle: on a Pi build the real camera driver in
+//! [`pi`] and the mock for the subsystems whose Pi drivers have not landed yet; everywhere else
+//! the mock in [`mock`]. `Hooks::after_context` builds it once and puts it in `shared_store`;
+//! [`Hardware::of`] is the only reader.
 
 use std::{path::Path, sync::Arc};
 
@@ -12,9 +13,18 @@ use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
 pub mod mock;
+pub mod pi;
 
 /// The full-scale duty a [`Fan`] accepts: `set_speed` rejects anything above it.
 pub const MAX_SPEED_PERCENT: u8 = 100;
+
+/// Whether this build includes the Raspberry Pi drivers.
+///
+/// The deploy targets are Linux on aarch64 (64-bit Pi OS) and arm (32-bit Pi OS).
+const PI_DRIVERS: bool = cfg!(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "arm")
+));
 
 /// A hardware call that did not do what the caller asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,24 +161,40 @@ impl Hardware {
         }
     }
 
+    /// The Pi bundle: the real camera driver, with the fan and environment sensor still on the
+    /// mock until their Pi drivers land.
+    #[must_use]
+    fn pi() -> Self {
+        Self {
+            fan: Arc::new(mock::MockFan::new()),
+            environment: Arc::new(mock::MockEnvironmentSensor::new()),
+            camera: Arc::new(pi::PiCamera::new()),
+        }
+    }
+
     /// Builds the bundle named by [`HardwareConfig::driver`].
     ///
     /// # Errors
     /// A boot error when `driver: pi` names drivers this build does not contain; the app refuses
     /// to start rather than silently driving nothing.
     pub fn from_config(config: &HardwareConfig) -> Result<Self> {
-        match config.driver {
-            // When `src/hardware/pi.rs` lands, this arm becomes
-            // `#[cfg(all(target_os = "linux", target_arch = "aarch64"))] Driver::Pi | Driver::Auto
-            // => Self::pi(config)`, with the mock arm cfg'd to `not(...)`.
-            Driver::Mock | Driver::Auto => {
-                tracing::info!(driver = "mock", "hardware");
-                Ok(Self::mock())
+        let use_pi = match config.driver {
+            Driver::Mock => false,
+            Driver::Auto => PI_DRIVERS,
+            Driver::Pi if PI_DRIVERS => true,
+            Driver::Pi => {
+                return Err(Error::string(
+                    "hardware.driver: pi requires a build with the Raspberry Pi drivers \
+                     (target_os = linux, target_arch = aarch64 or arm); use `auto` or `mock`",
+                ));
             }
-            Driver::Pi => Err(Error::string(
-                "hardware.driver: pi requires a build with the Raspberry Pi drivers \
-                 (target_os = linux, target_arch = aarch64); use `auto` or `mock`",
-            )),
+        };
+        if use_pi {
+            tracing::info!(driver = "pi", "hardware");
+            Ok(Self::pi())
+        } else {
+            tracing::info!(driver = "mock", "hardware");
+            Ok(Self::mock())
         }
     }
 
@@ -213,22 +239,24 @@ mod tests {
                 .await
                 .expect("the mock sensor always reads");
 
-            let dir = scratch("bundle-camera");
-            hardware
-                .camera
-                .capture(&dir, "frame.jpg")
-                .await
-                .expect("the mock camera always writes");
-            let bytes = std::fs::read(dir.join("frame.jpg")).expect("the frame is on disk");
-            assert!(bytes.starts_with(&[0xFF, 0xD8]));
-            let _ = std::fs::remove_dir_all(&dir);
+            if driver == Driver::Mock || !PI_DRIVERS {
+                let dir = scratch("bundle-camera");
+                hardware
+                    .camera
+                    .capture(&dir, "frame.jpg")
+                    .await
+                    .expect("the mock camera always writes");
+                let bytes = std::fs::read(dir.join("frame.jpg")).expect("the frame is on disk");
+                assert!(bytes.starts_with(&[0xFF, 0xD8]));
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
     }
 
     #[test]
-    fn pi_driver_is_a_boot_error_in_this_build() {
+    fn pi_driver_boots_only_in_a_build_that_has_it() {
         let config = HardwareConfig { driver: Driver::Pi };
-        assert!(Hardware::from_config(&config).is_err());
+        assert_eq!(Hardware::from_config(&config).is_ok(), PI_DRIVERS);
     }
 
     #[test]

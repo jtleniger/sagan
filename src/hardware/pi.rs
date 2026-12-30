@@ -1,0 +1,285 @@
+//! The Raspberry Pi camera driver: shells out to the still-capture tool shipped by Raspberry Pi OS.
+//!
+//! Raspberry Pi OS Bookworm and later ship libcamera's still capture as `rpicam-still`; Bullseye
+//! ships `libcamera-still`, and older images ship the legacy `raspistill`. All three accept
+//! `-n -o <path>` and infer JPEG from the `.jpg` extension, so the driver prefers the modern name
+//! and falls back for older images.
+//!
+//! Shelling out is deliberate. A Rust binding to libcamera would link the C++ stack and its
+//! version-dependent ABI, and cross-compiling it for the deploy targets needs a matching
+//! cross-built libcamera. The command-line tool ships with the OS, is the supported interface,
+//! and already matches the [`Camera`] trait's file-on-disk contract.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use async_trait::async_trait;
+
+use super::{Camera, HardwareError};
+
+/// The still-capture tools, in preference order.
+const TOOLS: &[&str] = &["rpicam-still", "libcamera-still", "raspistill"];
+
+/// A [`Camera`] backed by the Raspberry Pi OS camera command-line tools.
+pub struct PiCamera {
+    /// The resolved tool on `PATH`, or `None` when this host has none installed.
+    tool: Option<PathBuf>,
+}
+
+impl PiCamera {
+    /// Resolves the first available Pi still-capture tool on `PATH`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { tool: find_tool() }
+    }
+}
+
+impl Default for PiCamera {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Camera for PiCamera {
+    async fn capture(&self, dir: &Path, filename: &str) -> Result<(), HardwareError> {
+        let Some(tool) = self.tool.clone() else {
+            return Err(HardwareError::Unavailable);
+        };
+
+        std::fs::create_dir_all(dir)?;
+        let output = dir.join(filename);
+        let tool_for_task = tool.clone();
+        let output_for_task = output.clone();
+
+        // The command blocks for as long as the camera exposes a frame; keep that wait off the
+        // runtime worker, the same way `crate::camera_lock` waits for the flock.
+        let result =
+            tokio::task::spawn_blocking(move || run_capture(&tool_for_task, &output_for_task))
+                .await
+                .map_err(|err| HardwareError::Io(format!("camera capture task failed: {err}")))?;
+
+        if result.is_err() {
+            // A failed capture must not leave a file behind that a caller mistakes for a frame.
+            let _ = std::fs::remove_file(&output);
+        }
+        result
+    }
+}
+
+/// The first executable still-capture tool on `PATH`, preferring [`TOOLS`] order.
+fn find_tool() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    TOOLS.iter().find_map(|name| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|candidate| is_executable(candidate))
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && (metadata.permissions().mode() & 0o111) != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// Runs one capture: `-n` suppresses the preview on a headless device, and `-o` names the file.
+fn run_capture(tool: &Path, output: &Path) -> Result<(), HardwareError> {
+    // Remove any previous file first so a success cannot be an old frame, and a failure cannot
+    // leave one behind.
+    let _ = std::fs::remove_file(output);
+
+    let result = Command::new(tool)
+        .arg("-n")
+        .arg("-o")
+        .arg(output)
+        .output()
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => HardwareError::Unavailable,
+            _ => HardwareError::Io(format!("{}: {err}", tool.display())),
+        })?;
+
+    if !result.status.success() {
+        let message = failure_message(&result.stdout, &result.stderr);
+        if camera_absent(&message) {
+            return Err(HardwareError::Unavailable);
+        }
+        return Err(HardwareError::Io(if message.is_empty() {
+            format!("{} failed ({})", tool.display(), result.status)
+        } else {
+            format!("{} failed ({}): {message}", tool.display(), result.status)
+        }));
+    }
+
+    match output.metadata() {
+        Ok(metadata) if metadata.is_file() && metadata.len() > 0 => Ok(()),
+        Ok(_) => Err(HardwareError::Io(format!(
+            "{} exited successfully but wrote no data to {}",
+            tool.display(),
+            output.display()
+        ))),
+        Err(err) => Err(HardwareError::Io(format!(
+            "{} exited successfully but {} is missing: {err}",
+            tool.display(),
+            output.display()
+        ))),
+    }
+}
+
+fn failure_message(stdout: &[u8], stderr: &[u8]) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Whether the tool's error output means no camera is attached, rather than a failed transfer.
+fn camera_absent(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "no cameras available",
+        "no camera available",
+        "no camera present",
+        "camera not detected",
+        "camera not found",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is past the epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("sagan-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the scratch directory is creatable");
+        dir
+    }
+
+    #[cfg(unix)]
+    fn fake_tool(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = dir.join("fake-rpicam-still");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("the fake tool is writable");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("the fake tool is executable");
+        path
+    }
+
+    #[tokio::test]
+    async fn capture_writes_the_file_the_tool_produces() {
+        #[cfg(unix)]
+        {
+            let dir = scratch("pi-camera");
+            let tool = fake_tool(
+                &dir,
+                r#"out=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '\377\330fake\377\331' > "$out""#,
+            );
+            let camera = PiCamera { tool: Some(tool) };
+            let output_dir = dir.join("nested").join("frames");
+
+            camera
+                .capture(&output_dir, "frame.jpg")
+                .await
+                .expect("the fake tool writes the named file");
+
+            let bytes = std::fs::read(output_dir.join("frame.jpg")).expect("the frame is on disk");
+            assert_eq!(bytes, [0xFF, 0xD8, b'f', b'a', b'k', b'e', 0xFF, 0xD9]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_tool_is_unavailable() {
+        let camera = PiCamera { tool: None };
+        let dir =
+            std::env::temp_dir().join(format!("sagan-pi-camera-missing-{}", std::process::id()));
+        assert_eq!(
+            camera.capture(&dir, "frame.jpg").await,
+            Err(HardwareError::Unavailable)
+        );
+    }
+
+    #[tokio::test]
+    async fn no_camera_attached_is_unavailable_and_leaves_no_file() {
+        #[cfg(unix)]
+        {
+            let dir = scratch("pi-camera-absent");
+            let tool = fake_tool(
+                &dir,
+                r#"echo 'ERROR: *** no cameras available ***' >&2
+exit 1"#,
+            );
+            let camera = PiCamera { tool: Some(tool) };
+
+            assert_eq!(
+                camera.capture(&dir, "frame.jpg").await,
+                Err(HardwareError::Unavailable)
+            );
+            assert!(
+                !dir.join("frame.jpg").exists(),
+                "a failed capture must not leave a frame behind"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_tool_reports_io_with_its_message() {
+        #[cfg(unix)]
+        {
+            let dir = scratch("pi-camera-fail");
+            let tool = fake_tool(
+                &dir,
+                r#"echo 'camera pipeline failed' >&2
+exit 1"#,
+            );
+            let camera = PiCamera { tool: Some(tool) };
+
+            let err = camera
+                .capture(&dir, "frame.jpg")
+                .await
+                .expect_err("a failed capture must error");
+            match err {
+                HardwareError::Io(message) => {
+                    assert!(message.contains("camera pipeline failed"), "{message}");
+                }
+                other => panic!("expected Io, got {other:?}"),
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn absent_camera_messages_are_recognized() {
+        assert!(camera_absent("ERROR: *** no cameras available ***"));
+        assert!(camera_absent("No camera present"));
+        assert!(!camera_absent("camera pipeline failed"));
+    }
+}

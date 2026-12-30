@@ -150,8 +150,9 @@ fn fresh(dir: &Path, now_ms: i64) -> Option<Frame> {
 /// One capture: `<taken_at_ms>.partial.jpg` while the driver writes, renamed to
 /// `<taken_at_ms>.jpg` when it is whole.
 ///
-/// The intermediate name keeps `.jpg` as the extension — the Pi's `libcamera-*` tools infer the
-/// format from it — and its stem is not a number, so `newest`/`frame_ms` never pick up a frame
+/// The intermediate name keeps `.jpg` as the extension — the Pi's `rpicam-still` /
+/// `libcamera-still` tools infer the format from it — and its stem is not a number, so
+/// `newest`/`frame_ms` never pick up a frame
 /// that is still being written while a concurrent `/live/image` reads the directory.
 async fn capture(
     camera: &dyn Camera,

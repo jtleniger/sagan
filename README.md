@@ -34,9 +34,18 @@ The `settings.hardware.driver` value in `config/<env>.yaml` selects the bundle:
 |`mock`|The mock on any host, including a Pi whose hardware is being serviced|
 |`pi`|The Pi drivers, or a boot error in a build that has none|
 
-The mock is compiled for every host. Laptops and CI run the mock. The Pi drivers
-(`src/hardware/pi.rs`) are not written yet. If a build has no Pi drivers,
-`driver: pi` fails the boot instead of silently driving nothing.
+The mock is compiled for every host. Laptops and CI run the mock. A Linux build
+for aarch64 or arm (the Pi targets in `scripts/deploy.sh`) has the Pi camera
+driver in `src/hardware/pi.rs`; the fan and environment sensor drivers are not
+written yet, so those two stay on the mock in the Pi bundle. If a build has no Pi
+drivers, `driver: pi` fails the boot instead of silently driving nothing.
+
+The Pi camera driver runs the still-capture tool that Raspberry Pi OS ships —
+`rpicam-still` on Bookworm and later, falling back to `libcamera-still` and the
+legacy `raspistill` — and reports `Unavailable` when no camera answers. It shells
+out rather than linking libcamera: the C++ ABI varies across Pi OS releases and
+the deploy cross-compiles, while the command-line tool is the supported interface
+and already writes the file the `Camera` trait expects.
 
 To probe what the running build has without a browser, run:
 

@@ -113,7 +113,8 @@ auth:
 # else, so a laptop, CI, and the Pi run the same code. `mock` forces the mock on a Pi.
 settings:
   hardware:
-    driver: auto
+    # Tests must never touch the real camera, even when they run on a Pi build.
+    driver: mock
   capture:
     # Mirrors `logger.file_appender.dir` above: a test run must never write into the
     # repository's own `captures/`, so the capture directory is under `target/`.
