@@ -1,10 +1,8 @@
-# Welcome to Loco :train:
+# sagan
 
-[Loco](https://loco.rs) is a web and API framework running on Rust.
-
-This app is **server-rendered**: pages are Tera templates under
-`assets/views/`, styled with Tailwind from a CDN. Authentication is a JWT in an
-HttpOnly cookie, set by the login page.
+sagan is a server-rendered web application. Pages are Tera templates in
+`assets/views/`, styled with Tailwind from a CDN. Authentication uses a JWT in an
+HttpOnly cookie that the login page sets.
 
 ## Logging in
 
@@ -12,8 +10,11 @@ HttpOnly cookie, set by the login page.
 cargo loco start   # migrate happens on boot; migrate by hand with `cargo loco db migrate`
 ```
 
-Open <http://localhost:5150/> → redirected to `/login`. The admin row is created
-by the `seed_default_user` migration, so a fresh database is enough to sign in:
+Migrations run on boot. To migrate by hand, run `cargo loco db migrate`.
+
+Open <http://localhost:5150/>. The application redirects you to `/login`. The
+`seed_default_user` migration creates the admin row, so a fresh database is
+enough to sign in:
 
 |Field|Value|
 |---|---|
@@ -21,93 +22,54 @@ by the `seed_default_user` migration, so a fresh database is enough to sign in:
 |Password|`admin`|
 
 
-## Quick Start
-
-```sh
-cargo loco start
-```
-
-```sh
-$ cargo loco start
-Finished dev [unoptimized + debuginfo] target(s) in 21.63s
-    Running `target/debug/myapp start`
-
-    :
-    :
-    :
-
-controller/app_routes.rs:203: [Middleware] Adding log trace id
-
-                      ▄     ▀
-                                 ▀  ▄
-                  ▄       ▀     ▄  ▄ ▄▀
-                                    ▄ ▀▄▄
-                        ▄     ▀    ▀  ▀▄▀█▄
-                                          ▀█▄
-▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄   ▄▄▄▄▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄▄▄ ▀▀█
- ██████  █████   ███ █████   ███ █████   ███ ▀█
- ██████  █████   ███ █████   ▀▀▀ █████   ███ ▄█▄
- ██████  █████   ███ █████       █████   ███ ████▄
- ██████  █████   ███ █████   ▄▄▄ █████   ███ █████
- ██████  █████   ███  ████   ███ █████   ███ ████▀
-   ▀▀▀██▄ ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀ ██▀
-       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                https://loco.rs
-
-environment: development
-   database: automigrate
-     logger: debug
-compilation: debug
-      modes: server
-
-listening on http://localhost:5150
-```
-
 ## Hardware
 
-The Raspberry Pi subsystems — a PWM case fan, an I2C BME280, the camera — live
-behind the traits in `src/hardware/`. Every host gets a bundle at boot, chosen by
-`settings.hardware.driver` in `config/<env>.yaml`:
+The Raspberry Pi subsystems live behind the traits in `src/hardware/`. They are a
+PWM case fan, an I2C BME280, and the camera. Every host gets a bundle at boot.
+The `settings.hardware.driver` value in `config/<env>.yaml` selects the bundle:
 
 |Value|Meaning|
 |---|---|
-|`auto` (default)|The Pi drivers where the build has them, the mock everywhere else|
-|`mock`|The mock on any host — including a Pi whose hardware is being serviced|
+|`auto` (default)|The Pi drivers on a build that has them, the mock everywhere else|
+|`mock`|The mock on any host, including a Pi whose hardware is being serviced|
 |`pi`|The Pi drivers, or a boot error in a build that has none|
 
-The mock is compiled for every host and is what a laptop and CI run; the Pi
-drivers (`src/hardware/pi.rs`) are not written yet, so `driver: pi` fails the
-boot rather than silently driving nothing.
+The mock is compiled for every host. Laptops and CI run the mock. The Pi drivers
+(`src/hardware/pi.rs`) are not written yet. If a build has no Pi drivers,
+`driver: pi` fails the boot instead of silently driving nothing.
 
-Probe what the running build actually has, without a browser:
+To probe what the running build has without a browser, run:
 
 ```sh
 cargo loco task hardware_check            # frames land in target/, override with dir:/tmp
 ```
 
-It reads the BME280, sets the fan to half duty and reads it back, and writes one
-capture; a subsystem this host does not have is reported and exit status stays 0.
+The command reads the BME280, sets the fan to half duty, and reads it back. It
+writes one capture. The command reports a subsystem that the host does not have,
+and the exit status stays 0.
 
-The `/system` page's Hardware card shows the fan's commanded duty and the
-sensor's humidity and pressure, refreshed with the rest of the live panel.
+The Hardware card on the `/system` page shows the commanded duty of the fan and
+the humidity and pressure from the sensor. It refreshes with the rest of the live
+panel.
 
 ## Captures and periodic jobs
 
 The `capture` job takes one still image from the camera and writes it to the
-capture directory — `settings.capture.dir` in `config/<env>.yaml` (`captures/` by
-default, gitignored; a test run writes `target/test-captures` instead). The camera
-driver writes the file itself, the way the Pi's `libcamera-*` command-line tools do.
+capture directory. The capture directory is `settings.capture.dir` in
+`config/<env>.yaml`. The default is `captures/`, which is gitignored. A test run
+writes `target/test-captures` instead. The camera driver writes the file itself,
+the same way the Pi's `libcamera-*` command-line tools do.
 
-`capture` runs on the Captures interval saved on the Configuration page. The
-scheduler runs one task, `periodic_work`, once a minute; that task asks each
-registered job (`src/jobs/`) whether a slot is due, claims the slot in the
-`job_runs` table, runs the work **inline in its own child process**, and records
-the outcome. The stored interval therefore decides *whether* a slot is due, while
-the YAML cron only decides how often the question is asked.
+The Captures interval on the Configuration page controls when `capture` runs. The
+scheduler runs one task, `periodic_work`, once a minute. That task asks each
+registered job in `src/jobs/` whether a slot is due. It claims the slot in the
+`job_runs` table, runs the work inline in its own child process, and records the
+outcome. The stored interval decides whether a slot is due. The YAML cron only
+decides how often the task asks the question.
 
 ### Where the work runs
 
-Three pieces, one of them configured:
+Three pieces make up the work, and one of them is configured:
 
 | Piece | What it is | Chosen by |
 |---|---|---|
@@ -115,17 +77,18 @@ Three pieces, one of them configured:
 | Task (`periodic_work`) | what a tick calls: it decides what is due and runs it | `src/tasks/periodic_work.rs` |
 | Jobs (`capture`, …) | the work itself, run inline in that child process | `src/jobs::configured()` |
 
-There is **no queue and no worker process**: the scheduler's child does the work,
-and the outcome is a row in `job_runs` in the app database (`database.uri`). That
-is enough here — one device, one camera, work that is periodic rather than
-request-driven — and it removes the second SQLite file, the second pool and the
-"is my worker up?" question. What it costs: in-flight work does not survive a
+There is no queue and no worker process. The scheduler's child does the work, and
+the outcome is a row in `job_runs` in the app database (`database.uri`). This
+design fits one device, one camera, and work that is periodic and not
+request-driven. It removes the second SQLite file, the second pool, and the
+question "is my worker up?". The cost is that in-flight work does not survive a
 restart, and the interval retry is the recovery.
 
-**Run exactly one scheduler process.** Two would double-claim slots; the unique
-`(job, slot_at)` index and the running-guard catch same-tick overlap, but they are
-a safety net, not a design. `workers.mode` is `ForegroundBlocking`, which is also
-why no provider is needed: nothing is ever enqueued.
+Run exactly one scheduler process. Two scheduler processes would double-claim
+slots. The unique `(job, slot_at)` index and the running guard catch same-tick
+overlap, but they are a safety net, not a design. `workers.mode` is
+`ForegroundBlocking`. That setting is also why the app needs no provider: nothing
+is ever enqueued.
 
 ```sh
 cargo loco start --all                  # one process: server + scheduler
@@ -136,50 +99,46 @@ cargo loco start --worker --scheduler   # a scheduler, no HTTP server
 
 ### The Live card
 
-The front page's Live card is a view of the camera: it polls `GET /live` every
-15 s (htmx swaps the fragment in) and shows the newest frame from
-`settings.live.dir` — `/tmp/sagan/live` by default, scratch that is pruned to the
-newest 10 frames, with a test run writing `target/test-live` instead. Each poll
-frames through the same `Camera` trait the `capture` job uses, and reuses a frame
-younger than 10 s rather than capturing again — so two tabs polling at once frame
-once, and the poll interval stays longer than the refresh window. The image
-itself is `GET /live/image`, which serves the newest frame.
+The Live card on the front page shows a view of the camera. It polls `GET /live`
+every 15 s, and htmx swaps the fragment in. The card shows the newest frame from
+`settings.live.dir`. The default is `/tmp/sagan/live`, which is scratch that is
+pruned to the newest 10 frames. A test run writes `target/test-live` instead.
+Each poll frames through the same `Camera` trait that the `capture` job uses. It
+reuses a frame younger than 10 s instead of capturing again. Two tabs that poll
+at once therefore frame once, and the poll interval stays longer than the refresh
+window. `GET /live/image` serves the newest frame.
 
-The camera is one device, and the capture job runs in the scheduler's **child
-process** (see *Where the work runs*): the serialization is therefore
-cross-process, an `flock` on `/tmp/sagan/camera.lock` (`src/camera_lock.rs`).
-Every camera user takes it — a poll, `capture`, `hardware_check` — so a poll
-arriving while a real capture is framing waits for it. The path is fixed rather
-than configured on purpose: the HTTP server and the scheduler's child are
-separate processes, and a per-environment path could differ between them and
-silently guard nothing.
+The camera is one device. The capture job runs in the scheduler's child process
+(see Where the work runs). The serialization is therefore cross-process: an
+`flock` on `/tmp/sagan/camera.lock` (`src/camera_lock.rs`). Every camera user
+takes the lock, including a poll, `capture`, and `hardware_check`. A poll that
+arrives while a real capture frames waits for it. The path is fixed and not
+configured on purpose. The HTTP server and the scheduler's child are separate
+processes. A per-environment path could differ between them and silently guard
+nothing.
 
 ### The `/jobs` page
 
-Two tables. **Periodic jobs** is one row per registered job: what it does, the
-cadence as configured now, when it last ran (status and age) and when it is next
-due. A highlighted row means the job's newest run is at an older slot than the one
-due now — the dispatcher is behind — which is the whole of "is it running?" now
-that the work *is* the task.
+The page has two tables. The Periodic jobs table has one row per registered job.
+The row shows what the job does, the cadence as configured now, when the job last
+ran with its status and age, and when the job is next due. A highlighted row means
+that the newest run of the job uses a slot older than the slot due now. The
+dispatcher is behind. That is the whole answer to "is it running?" now that the
+work is the task.
 
-**Runs** is the `job_runs` history, newest slot first, paginated 25 to a page: job,
-status (`running` / `succeeded` / `failed`), the schedule slot, the start time, the
-elapsed time and the detail (the capture's filename, or the error). That table
-is also the due rule's state: the newest row per job says when it last ran, and a
-`running` row with a fresh `started_at` is what keeps the next tick off a slow job.
-A failed run has consumed its slot, so it is not retried until the *next* slot.
-History is kept for 30 days; the prune that runs at the end of each dispatch always
-keeps the newest row per job, because deleting it would make the job fire on the
-very next tick.
+The Runs table is the `job_runs` history. It shows the newest slot first and
+paginates 25 rows to a page. The columns are the job, the status (`running` /
+`succeeded` / `failed`), the schedule slot, the start time, the elapsed time, and
+the detail. The detail is the filename of the capture or the error. That table is
+also the state of the due rule. The newest row per job says when the job last ran.
+A `running` row with a fresh `started_at` keeps the next tick off a slow job. A
+failed run consumed its slot, so it is not retried until the next slot. History is
+kept for 30 days. The prune at the end of each dispatch always keeps the newest
+row per job because deleting it would make the job fire on the very next tick.
 
 ## Templates
 
 Pages live in `assets/views/` and extend the shell in
-`assets/views/layouts/app.html`. The layout chain, the context each page must
-pass, static files, i18n, and the "add a new page" recipe are all in
+`assets/views/layouts/app.html`. The layout chain, the context that each page
+must pass, static files, i18n, and the recipe to add a new page are all in
 [docs/templates.md](docs/templates.md).
-
-
-## Getting help
-
-Check out [a quick tour](https://loco.rs/docs/tutorials/the-tour/) or [build your first app](https://loco.rs/docs/tutorials/your-first-app/).
