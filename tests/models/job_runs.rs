@@ -204,6 +204,41 @@ async fn prune_drops_old_history_but_keeps_the_newest_row_per_job() {
     assert_eq!(remaining.len(), 2, "exactly the two kept rows remain");
 }
 
+/// The count includes only `job`'s succeeded runs whose slot lies in the inclusive range.
+#[tokio::test]
+#[serial]
+async fn count_succeeded_between_counts_only_succeeded_slots_in_the_range() {
+    let boot = boot_test::<App>().await.expect("the app should boot");
+    let db = &boot.app_context.db;
+
+    for (job, slot, status) in [
+        ("capture", at(5), Status::Succeeded),
+        ("capture", at(10), Status::Succeeded),
+        ("capture", at(20), Status::Failed),
+        ("capture", at(25), Status::Running),
+        ("capture", at(30), Status::Succeeded),
+        ("capture", at(35), Status::Succeeded),
+        ("sync", at(20), Status::Succeeded),
+    ] {
+        let claimed = claim(db, job, slot).await;
+        if let Status::Running = status {
+            continue;
+        }
+        Model::finish(db, claimed.id, status, Some("detail"), slot)
+            .await
+            .expect("the run closes");
+    }
+
+    let count = Model::count_succeeded_between(db, "capture", at(10), at(30))
+        .await
+        .expect("the count runs");
+
+    assert_eq!(
+        count, 2,
+        "only succeeded capture slots at the inclusive range bounds count"
+    );
+}
+
 /// A fresh database has no runs, and the newest read says so rather than erroring.
 #[tokio::test]
 #[serial]

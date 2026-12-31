@@ -1,8 +1,12 @@
 use axum::{body::Body, http::StatusCode};
+use chrono::{Duration, Local, Utc};
 
 use crate::{
+    captures::{self, CaptureActivity},
     controllers::{current_user, monitor},
+    jobs::{self, PeriodicJob},
     live::{self, LiveConfig},
+    models::{app_settings, job_runs},
     views::dashboard::DashboardView,
 };
 use loco_rs::prelude::*;
@@ -23,6 +27,14 @@ async fn index(
     };
 
     let monitor = monitor(&ctx)?;
+    let settings = app_settings::Model::capture_settings(&ctx.db).await?;
+    let now = Local::now();
+    let end = now.with_timezone(&Utc);
+    let window = Duration::hours(captures::DASHBOARD_WINDOW_HOURS);
+    let count =
+        job_runs::Model::count_succeeded_between(&ctx.db, jobs::CAPTURE.name(), end - window, end)
+            .await?;
+    let captures = CaptureActivity::new(count, settings.interval, now, window);
 
     format::render().view(
         &v,
@@ -30,7 +42,7 @@ async fn index(
         data!({
             "user": user,
             "active": "dashboard",
-            "dashboard": DashboardView::from_sample(&monitor.sample()),
+            "dashboard": DashboardView::new(&monitor.sample(), &captures),
             // The Live card's own payload, a top-level key like the system page's `sample`.
             "live": live::snapshot(&ctx)?,
         }),

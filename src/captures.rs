@@ -34,6 +34,9 @@ pub struct CaptureSettings {
 /// Capture cards listed per page.
 pub const CAPTURES_PER_PAGE: u64 = 24;
 
+/// The rolling window the dashboard's Captures tile counts, in hours.
+pub const DASHBOARD_WINDOW_HOURS: i64 = 24;
+
 /// The query-string contract of `GET /captures`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CapturesParams {
@@ -100,15 +103,13 @@ pub struct CapturePage {
     pub total_items: u64,
 }
 
-/// Lists the valid capture files in `dir`, newest first, and slices out the
-/// requested page.
+/// Every valid `<taken_at_ms>.jpg` file in `dir`, unsorted.
 ///
-/// A missing or unreadable directory is an empty page, never an error: the page
-/// must still render before the first capture. Partial files (`.partial.jpg`),
+/// A missing or unreadable directory is empty, never an error: the pages must
+/// still render before the first capture. Partial files (`.partial.jpg`),
 /// foreign names and files whose name is not a representable timestamp are
 /// skipped.
-#[must_use]
-pub fn read_page(dir: &Path, query: &CapturesQuery) -> CapturePage {
+fn valid_entries(dir: &Path) -> Vec<CaptureEntry> {
     let mut entries = Vec::new();
 
     if let Ok(read_dir) = std::fs::read_dir(dir) {
@@ -120,14 +121,26 @@ pub fn read_page(dir: &Path, query: &CapturesQuery) -> CapturePage {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            let Some(capture) = CaptureEntry::from_name(name) else {
-                continue;
-            };
-            if query.range.contains(capture.taken_at) {
+            if let Some(capture) = CaptureEntry::from_name(name) {
                 entries.push(capture);
             }
         }
     }
+
+    entries
+}
+
+/// Lists the valid capture files in `dir`, newest first, and slices out the
+/// requested page.
+///
+/// A missing or unreadable directory is an empty page, never an error: the page
+/// must still render before the first capture. Partial files (`.partial.jpg`),
+/// foreign names and files whose name is not a representable timestamp are
+/// skipped.
+#[must_use]
+pub fn read_page(dir: &Path, query: &CapturesQuery) -> CapturePage {
+    let mut entries = valid_entries(dir);
+    entries.retain(|entry| query.range.contains(entry.taken_at));
 
     entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.taken_at));
 
@@ -143,6 +156,33 @@ pub fn read_page(dir: &Path, query: &CapturesQuery) -> CapturePage {
         page,
         total_pages,
         total_items,
+    }
+}
+
+/// What the dashboard's Captures tile reads: succeeded capture runs in the rolling window and
+/// the schedule slots the configured interval placed in the same window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureActivity {
+    pub count: u64,
+    /// `None` when the latest slot cannot be resolved on the server's clock (a spring-forward
+    /// gap), so the tile shows Unknown rather than a fabricated expectation.
+    pub expected: Option<u64>,
+}
+
+impl CaptureActivity {
+    /// Pairs a recorded success count for `[now - window, now]` with the schedule slots the
+    /// configured interval expected over the same window.
+    #[must_use]
+    pub fn new(
+        count: u64,
+        interval: CaptureInterval,
+        now: DateTime<Local>,
+        window: Duration,
+    ) -> Self {
+        Self {
+            count,
+            expected: interval.slots_in_window(now, window),
+        }
     }
 }
 
@@ -259,6 +299,29 @@ impl CaptureInterval {
                 }
             }
         }
+    }
+
+    /// How many schedule slots fall in `[now - window, now]`, following the same wall-clock
+    /// grid as [`CaptureInterval::latest_slot`].
+    ///
+    /// `None` when a slot cannot resolve on the server's zone (a spring-forward gap). The walk
+    /// steps one slot at a time from the latest slot, so the accepted minimum interval bounds
+    /// the loop at a day's worth of slots.
+    #[must_use]
+    pub fn slots_in_window(&self, now: DateTime<Local>, window: Duration) -> Option<u64> {
+        let cutoff = now.with_timezone(&Utc) - window;
+        let mut slot = self.latest_slot(now)?;
+        let mut count: u64 = 0;
+        while slot >= cutoff {
+            count += 1;
+            let earlier = (slot - Duration::seconds(1)).with_timezone(&Local);
+            let previous = self.latest_slot(earlier)?;
+            if previous >= slot {
+                return None;
+            }
+            slot = previous;
+        }
+        Some(count)
     }
 
     /// The next slot as a wall-clock instant, before zone resolution.
@@ -621,6 +684,38 @@ mod tests {
             CaptureInterval::Hourly.next_slot(local(2026, 9, 27, 23, 10, 0)),
             Some(utc(2026, 9, 28, 0, 0)),
             "hour 23 rolls to midnight rather than hour 24"
+        );
+    }
+
+    #[test]
+    fn counts_the_slots_expected_in_a_rolling_day() {
+        let now = local(2026, 9, 27, 13, 37, 12);
+        let day = Duration::hours(24);
+        assert_eq!(CaptureInterval::Hourly.slots_in_window(now, day), Some(24));
+        assert_eq!(
+            CaptureInterval::EveryMinutes { minutes: 5 }.slots_in_window(now, day),
+            Some(288)
+        );
+        assert_eq!(
+            CaptureInterval::EveryMinutes { minutes: 1 }.slots_in_window(now, day),
+            Some(1440)
+        );
+        assert_eq!(
+            CaptureInterval::DailyAt {
+                hour: 3,
+                minute: 30
+            }
+            .slots_in_window(now, day),
+            Some(1)
+        );
+        // Before today's daily time, yesterday's slot is the only one inside the day.
+        assert_eq!(
+            CaptureInterval::DailyAt {
+                hour: 3,
+                minute: 30
+            }
+            .slots_in_window(local(2026, 9, 27, 1, 0, 0), day),
+            Some(1)
         );
     }
 }

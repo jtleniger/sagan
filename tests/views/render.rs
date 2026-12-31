@@ -67,7 +67,7 @@ fn renders_dashboard_inside_the_app_shell() {
                             "name": "Captures",
                             "status": "Good",
                             "status_css": "bg-emerald-100 text-emerald-800",
-                            "text": "14 captures today"
+                            "text": "14 captures in the last 24 hours"
                         },
                         {
                             "name": "Disk",
@@ -131,7 +131,7 @@ fn renders_dashboard_inside_the_app_shell() {
         r#"src="/static/js/local-time.js""#,
         // Status: the name, the text and the badge colour of a tile.
         "Captures",
-        "14 captures today",
+        "14 captures in the last 24 hours",
         "bg-emerald-100 text-emerald-800",
         "Disk",
         "3.0 GiB free of 24.0 GiB",

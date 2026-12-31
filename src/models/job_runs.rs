@@ -139,6 +139,30 @@ impl Model {
             .await?)
     }
 
+    /// How many of `job`'s runs succeeded with `slot_at` in `[from, to]`.
+    ///
+    /// The dashboard's Captures tile reads this over a rolling day: the count shown and the
+    /// schedule's expected slots both come from the dispatcher's recorded slots.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn count_succeeded_between(
+        db: &DatabaseConnection,
+        job: &str,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> ModelResult<u64> {
+        let from: DateTimeWithTimeZone = from.into();
+        let to: DateTimeWithTimeZone = to.into();
+        Ok(job_runs::Entity::find()
+            .filter(job_runs::Column::Job.eq(job))
+            .filter(job_runs::Column::Status.eq(SUCCEEDED))
+            .filter(job_runs::Column::SlotAt.gte(from))
+            .filter(job_runs::Column::SlotAt.lte(to))
+            .count(db)
+            .await?)
+    }
+
     /// The newest row for `job` still in [`RUNNING`], if any — the overlap guard.
     ///
     /// # Errors
