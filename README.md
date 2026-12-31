@@ -196,9 +196,11 @@ The first deploy creates these paths:
 |`/etc/systemd/system/sagan.service`|Runs the web server and scheduler at boot as the `sagan` user.|
 
 The service runs `/opt/sagan/sagan start --all --environment production`. It
-listens on port 5150 by default. Migrations run at startup. The service user
-joins the `video`, `render`, `i2c`, `gpio`, `spi`, and `dialout` groups when
-those groups exist on the Pi.
+listens on port 5150 by default. The unit grants `sagan` only the
+`CAP_NET_BIND_SERVICE` capability, so setting `PORT` below 1024 (for example
+`PORT=80`) works without running the service as root. Migrations run at
+startup. The service user joins the `video`, `render`, `i2c`, `gpio`, `spi`,
+and `dialout` groups when those groups exist on the Pi.
 
 Each deploy replaces the binary, templates, and production configuration. It
 keeps the database, captures, logs, and `sagan.env`. The script prints the
