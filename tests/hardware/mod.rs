@@ -4,7 +4,7 @@
 use loco_rs::testing::prelude::*;
 use sagan::{
     app::App,
-    hardware::{Hardware, MAX_SPEED_PERCENT},
+    hardware::{CaptureKind, Hardware, MAX_SPEED_PERCENT},
 };
 use serial_test::serial;
 
@@ -36,7 +36,7 @@ async fn boot_registers_a_bundle_the_pages_can_drive() {
     let dir = std::env::temp_dir().join(format!("sagan-hardware-test-{}", std::process::id()));
     hardware
         .camera
-        .capture(&dir, "frame.jpg")
+        .capture(&dir, "frame.jpg", CaptureKind::Still)
         .await
         .expect("the mock camera writes");
     let bytes = std::fs::read(dir.join("frame.jpg")).expect("the frame is on disk");

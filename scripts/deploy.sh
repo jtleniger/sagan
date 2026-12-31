@@ -114,7 +114,8 @@ for tool in ssh tar cargo cargo-zigbuild zig; do
   fi
 done
 
-for file in config/production.yaml config/imx708.json config/imx708-pisp.json deploy/install.sh deploy/sagan.service; do
+for file in config/production.yaml config/imx708.json config/imx708-pisp.json \
+  config/imx708-live.json config/imx708-pisp-live.json deploy/install.sh deploy/sagan.service; do
   if [ ! -f "$repo_root/$file" ]; then
     die "missing $repo_root/$file"
   fi
@@ -194,6 +195,8 @@ cp -R -- "$repo_root/assets" "$local_stage/assets"
 install -m 0644 "$repo_root/config/production.yaml" "$local_stage/production.yaml"
 install -m 0644 "$repo_root/config/imx708.json" "$local_stage/imx708.json"
 install -m 0644 "$repo_root/config/imx708-pisp.json" "$local_stage/imx708-pisp.json"
+install -m 0644 "$repo_root/config/imx708-live.json" "$local_stage/imx708-live.json"
+install -m 0644 "$repo_root/config/imx708-pisp-live.json" "$local_stage/imx708-pisp-live.json"
 install -m 0644 "$repo_root/deploy/sagan.service" "$local_stage/sagan.service"
 install -m 0755 "$repo_root/deploy/install.sh" "$local_stage/install.sh"
 

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::{
     camera_lock::CameraLock,
     captures::CaptureSettings,
-    hardware::{Hardware, HardwareError},
+    hardware::{CaptureKind, Hardware, HardwareError},
     jobs::PeriodicJob,
     models::app_settings,
 };
@@ -127,7 +127,7 @@ impl PeriodicJob for CaptureJob {
 
         Hardware::of(ctx)?
             .camera
-            .capture(&dir, &filename)
+            .capture(&dir, &filename, CaptureKind::Still)
             .await
             .map_err(|err: HardwareError| Error::string(&err.to_string()))?;
 

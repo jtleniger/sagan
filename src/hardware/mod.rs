@@ -96,18 +96,33 @@ pub trait EnvironmentSensor: Send + Sync {
     async fn readings(&self) -> Result<Readings, HardwareError>;
 }
 
+/// How a caller will use a capture, so a driver can trade exposure time against latency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureKind {
+    /// A periodic or still capture: may use the full multi-second low-light exposure.
+    Still,
+    /// The live view: bounded latency, with the driver capping long exposures.
+    Live,
+}
+
 #[async_trait]
 pub trait Camera: Send + Sync {
     /// Take one still and write it to `dir`/`filename`, creating `dir` if it is missing.
     ///
     /// The Pi's camera tools are command-line programs whose only output is a file on disk, so
     /// the image is never handed back in memory: the caller names the destination, and the
-    /// driver's success is the file's existence.
+    /// driver's success is the file's existence. `kind` selects between the full still-exposure
+    /// tuning ([`CaptureKind::Still`]) and the bounded live-view tuning ([`CaptureKind::Live`]).
     ///
     /// # Errors
     /// [`HardwareError::Unavailable`] when no camera is attached; [`HardwareError::Io`] when the
     /// capture command runs and fails, or the destination cannot be written.
-    async fn capture(&self, dir: &Path, filename: &str) -> Result<(), HardwareError>;
+    async fn capture(
+        &self,
+        dir: &Path,
+        filename: &str,
+        kind: CaptureKind,
+    ) -> Result<(), HardwareError>;
 }
 
 /// The `settings.hardware` block, deserialized once at boot.
@@ -243,7 +258,7 @@ mod tests {
                 let dir = scratch("bundle-camera");
                 hardware
                     .camera
-                    .capture(&dir, "frame.jpg")
+                    .capture(&dir, "frame.jpg", CaptureKind::Still)
                     .await
                     .expect("the mock camera always writes");
                 let bytes = std::fs::read(dir.join("frame.jpg")).expect("the frame is on disk");

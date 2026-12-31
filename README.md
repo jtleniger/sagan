@@ -56,14 +56,23 @@ Pi 5's PiSP pipeline (`"target": "pisp"`); the driver picks one from the device
 tree's compatible string. Both keep the stock exposure steps through 60 ms at
 4x gain, then extend shutter time to 48.8 s before raising gain to the stock
 16x ceiling, and raise the low-light auto-exposure target from 0.16 to 0.24
-while 1000+ lux targets stay unchanged. Captures
-use the binned `2304x1296` IMX708 mode for better low-light sensitivity and
-smaller files, and no autofocus flags are passed because the all-sky camera has
-a fixed-focus M12 lens. `-n` hides the preview window but still runs the tool's
-settle period before the capture; the default 5 s timeout is checked after each
-completed frame, so long exposures stretch settling without slowing daylight
-captures. Legacy `raspistill` gets its equivalent `night` exposure and `sunny`
-white balance; it does not take a tuning file.
+while 1000+ lux targets stay unchanged. `rpicam-still` and `libcamera-still`
+captures run with `--zsl` (zero-shutter-lag mode): without it the viewfinder
+sets `FrameDurationLimits` to the default 30 fps, and libcamera derives
+`maxExposureTime` from that limit, capping auto exposure near 0.5 s even at 16x
+gain. ZSL keeps the still stream configured with the viewfinder, leaving the
+frame-duration limits open so AGC can use the tuning's multi-second `long`
+shutter stages. Captures use the binned `2304x1296` IMX708 mode for better
+low-light sensitivity and smaller files, and no autofocus flags are passed
+because the all-sky camera has a fixed-focus M12 lens. `-n` hides the preview
+window but still runs the tool's settle period before the capture; the default
+5 s timeout is checked after each completed frame, so long exposures stretch
+settling without slowing daylight captures. The live view uses separate tuning
+files, `config/imx708-live.json` and `config/imx708-pisp-live.json`, whose
+`long` profiles cap shutter at 1 s so a live poll holds the camera for roughly
+the 5 s settle plus one frame rather than tens of seconds; the periodic capture
+job uses the full 48.8 s tuning. Legacy `raspistill` gets its equivalent `night`
+exposure and `sunny` white balance; it does not take a tuning file.
 
 To probe what the running build has without a browser, run:
 
@@ -139,11 +148,13 @@ window. `GET /live/image` serves the newest frame.
 The camera is one device. The capture job runs in the scheduler's child process
 (see Where the work runs). The serialization is therefore cross-process: an
 `flock` on `/tmp/sagan/camera.lock` (`src/camera_lock.rs`). Every camera user
-takes the lock, including a poll, `capture`, and `hardware_check`. A poll that
-arrives while a real capture frames waits for it. The path is fixed and not
-configured on purpose. The HTTP server and the scheduler's child are separate
-processes. A per-environment path could differ between them and silently guard
-nothing.
+takes the lock, including a poll, `capture`, and `hardware_check`. A live
+capture itself is capped at 1 s exposure (see Hardware), so a poll holds the
+lock for at most the settle period plus one frame; a poll that arrives while a
+real capture frames can still wait for that capture's full long exposure. The
+path is fixed and not configured on purpose. The HTTP server and the scheduler's
+child are separate processes. A per-environment path could differ between them
+and silently guard nothing.
 
 ### The `/jobs` page
 
@@ -199,7 +210,7 @@ The first deploy creates these paths:
 
 |Path|Contents|
 |---|---|
-|`/opt/sagan/`|The binary, `assets/`, `config/production.yaml`, `config/imx708.json`, and `config/imx708-pisp.json`. Owned by root.|
+|`/opt/sagan/`|The binary, `assets/`, `config/production.yaml`, `config/imx708*.json` (still and live tuning for VC4 and PiSP). Owned by root.|
 |`/var/lib/sagan/`|`sagan.sqlite`, `captures/`, and `logs/`. Owned by the `sagan` user.|
 |`/etc/sagan/sagan.env`|Generated secrets and runtime values. Owned by `root:sagan`, mode `0640`.|
 |`/etc/systemd/system/sagan.service`|Runs the web server and scheduler at boot as the `sagan` user.|
