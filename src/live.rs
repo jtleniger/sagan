@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     camera_lock::CameraLock,
-    hardware::{Camera, Hardware, HardwareError},
+    hardware::{Camera, CaptureKind, Hardware, HardwareError},
 };
 
 /// Where live frames land when `settings.live.dir` is absent.
@@ -160,7 +160,7 @@ async fn capture(
     taken_at_ms: i64,
 ) -> Result<Frame, HardwareError> {
     let partial = format!("{taken_at_ms}.partial.jpg");
-    camera.capture(dir, &partial).await?;
+    camera.capture(dir, &partial, CaptureKind::Live).await?;
     let path = dir.join(format!("{taken_at_ms}.jpg"));
     std::fs::rename(dir.join(&partial), &path)?;
     prune(dir, KEEP)?;

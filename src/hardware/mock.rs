@@ -12,7 +12,9 @@ use std::{
 
 use async_trait::async_trait;
 
-use super::{Camera, EnvironmentSensor, Fan, HardwareError, Readings, MAX_SPEED_PERCENT};
+use super::{
+    Camera, CaptureKind, EnvironmentSensor, Fan, HardwareError, Readings, MAX_SPEED_PERCENT,
+};
 
 /// A [`Fan`] with no wire behind it: it remembers the duty it was last given, and starts stopped.
 pub struct MockFan {
@@ -138,7 +140,12 @@ pub struct MockCamera;
 
 #[async_trait]
 impl Camera for MockCamera {
-    async fn capture(&self, dir: &Path, filename: &str) -> Result<(), HardwareError> {
+    async fn capture(
+        &self,
+        dir: &Path,
+        filename: &str,
+        _kind: CaptureKind,
+    ) -> Result<(), HardwareError> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join(filename), FRAME_JPEG)?;
         Ok(())
@@ -220,7 +227,7 @@ mod tests {
     async fn camera_writes_a_jpeg_frame_to_the_named_file() {
         let dir = scratch("mock-camera");
         MockCamera
-            .capture(&dir, "frame.jpg")
+            .capture(&dir, "frame.jpg", CaptureKind::Still)
             .await
             .expect("the mock camera always writes");
 

@@ -9,7 +9,7 @@ use loco_rs::prelude::*;
 
 use crate::{
     camera_lock::CameraLock,
-    hardware::{Hardware, HardwareError, MAX_SPEED_PERCENT},
+    hardware::{CaptureKind, Hardware, HardwareError, MAX_SPEED_PERCENT},
 };
 
 /// The duty the fan is put at while probing: audible on a real fan, and the read-back below is
@@ -72,8 +72,13 @@ impl Task for HardwareCheck {
         // (`crate::camera_lock`), so the probe frames only when the camera is free.
         let _lock = CameraLock::acquire().await?;
         // The driver writes the file itself, the way the Pi camera tools do; the probe only names
-        // a path the operator can open.
-        match hardware.camera.capture(&dir, &filename).await {
+        // a path the operator can open. Use the bounded live mode so a probe in a dark scene
+        // does not hold the camera for a minute-long still exposure.
+        match hardware
+            .camera
+            .capture(&dir, &filename, CaptureKind::Live)
+            .await
+        {
             Ok(()) => {
                 tracing::info!(path = %dir.join(&filename).display(), "capture written");
             }
