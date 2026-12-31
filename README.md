@@ -117,10 +117,11 @@ cargo loco start --worker --scheduler   # a scheduler, no HTTP server
 
 ### The Live card
 
-The Live card on the front page shows a view of the camera. It polls `GET /live`
-every 15 s, and htmx swaps the fragment in. The card shows the newest frame from
-`settings.live.dir`. The default is `/tmp/sagan/live`, which is scratch that is
-pruned to the newest 10 frames. A test run writes `target/test-live` instead.
+The Live card on the front page shows a view of the camera. It starts paused; the
+Resume button starts polling `GET /live` immediately and then every 15 s, htmx
+swaps the fragment in, and Pause stops the timer. The card shows the newest frame
+from `settings.live.dir`. The default is `/tmp/sagan/live`, which is scratch that
+is pruned to the newest 10 frames. A test run writes `target/test-live` instead.
 Each poll frames through the same `Camera` trait that the `capture` job uses. It
 reuses a frame younger than 10 s instead of capturing again. Two tabs that poll
 at once therefore frame once, and the poll interval stays longer than the refresh

@@ -115,14 +115,19 @@ fn renders_dashboard_inside_the_app_shell() {
     );
 
     for expected in [
-        // Live: the poll target, the placeholder, why it is empty, and the scripts that make a
-        // frame's caption local and swap the card in.
+        // Live: the paused-by-default card, its poll target and resume control, the placeholder,
+        // why it is empty, and the scripts that make a frame's caption local and swap the card in.
         r#"id="live-view""#,
         r#"hx-get="/live""#,
-        r#"hx-trigger="every 15s""#,
+        r#"hx-trigger="none""#,
+        r#"data-live-state="paused""#,
+        r#"data-live-toggle"#,
+        "Resume",
+        "Paused",
         r#"src="/static/img/no-capture-available.svg""#,
         "Waiting for the first frame from the camera.",
         r#"src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js""#,
+        r#"src="/static/js/live.js""#,
         r#"src="/static/js/local-time.js""#,
         // Status: the name, the text and the badge colour of a tile.
         "Captures",
