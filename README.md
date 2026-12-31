@@ -49,11 +49,14 @@ and already writes the file the `Camera` trait expects. Captures are tuned for a
 all-sky view: auto exposure stays on, biased to the `long` profile so a dark
 night sky gets longer exposures and lower gain while direct sun still settles,
 and white balance is pinned to `daylight` because the sky gives auto white
-balance no neutral reference. Captures pass `--tuning-file config/imx708.json`,
-an IMX708 tuning file derived from Raspberry Pi's stock file: the `long` profile
-keeps the stock exposure steps through 60 ms at 4x gain, then extends shutter
-time to 48.8 s without raising gain past 4x, and the low-light auto-exposure
-target rises from 0.16 to 0.24 while 1000+ lux targets stay unchanged. Captures
+balance no neutral reference. Captures pass a tuning file derived from
+Raspberry Pi's stock IMX708 file: `config/imx708.json` targets the VC4 pipeline
+used through Pi 4 (`"target": "bcm2835"`), and `config/imx708-pisp.json` targets
+Pi 5's PiSP pipeline (`"target": "pisp"`); the driver picks one from the device
+tree's compatible string. Both keep the stock exposure steps through 60 ms at
+4x gain, then extend shutter time to 48.8 s without raising gain past 4x, and
+raise the low-light auto-exposure target from 0.16 to 0.24 while 1000+ lux
+targets stay unchanged. Captures
 use the binned `2304x1296` IMX708 mode for better low-light sensitivity and
 smaller files, and no autofocus flags are passed because the all-sky camera has
 a fixed-focus M12 lens. `-n` hides the preview window but still runs the tool's
@@ -196,7 +199,7 @@ The first deploy creates these paths:
 
 |Path|Contents|
 |---|---|
-|`/opt/sagan/`|The binary, `assets/`, `config/production.yaml`, and `config/imx708.json`. Owned by root.|
+|`/opt/sagan/`|The binary, `assets/`, `config/production.yaml`, `config/imx708.json`, and `config/imx708-pisp.json`. Owned by root.|
 |`/var/lib/sagan/`|`sagan.sqlite`, `captures/`, and `logs/`. Owned by the `sagan` user.|
 |`/etc/sagan/sagan.env`|Generated secrets and runtime values. Owned by `root:sagan`, mode `0640`.|
 |`/etc/systemd/system/sagan.service`|Runs the web server and scheduler at boot as the `sagan` user.|

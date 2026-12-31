@@ -26,13 +26,18 @@ const TOOLS: &[&str] = &["rpicam-still", "libcamera-still", "raspistill"];
 pub struct PiCamera {
     /// The resolved tool on `PATH`, or `None` when this host has none installed.
     tool: Option<PathBuf>,
+    /// The all-sky tuning file matching this host's libcamera pipeline.
+    tuning_file: &'static str,
 }
 
 impl PiCamera {
     /// Resolves the first available Pi still-capture tool on `PATH`.
     #[must_use]
     pub fn new() -> Self {
-        Self { tool: find_tool() }
+        Self {
+            tool: find_tool(),
+            tuning_file: tuning_file(),
+        }
     }
 }
 
@@ -53,13 +58,15 @@ impl Camera for PiCamera {
         let output = dir.join(filename);
         let tool_for_task = tool.clone();
         let output_for_task = output.clone();
+        let tuning_file = self.tuning_file;
 
         // The command blocks for as long as the camera exposes a frame; keep that wait off the
         // runtime worker, the same way `crate::camera_lock` waits for the flock.
-        let result =
-            tokio::task::spawn_blocking(move || run_capture(&tool_for_task, &output_for_task))
-                .await
-                .map_err(|err| HardwareError::Io(format!("camera capture task failed: {err}")))?;
+        let result = tokio::task::spawn_blocking(move || {
+            run_capture(&tool_for_task, tuning_file, &output_for_task)
+        })
+        .await
+        .map_err(|err| HardwareError::Io(format!("camera capture task failed: {err}")))?;
 
         if result.is_err() {
             // A failed capture must not leave a file behind that a caller mistakes for a frame.
@@ -97,9 +104,30 @@ fn is_executable(path: &Path) -> bool {
 const CAPTURE_WIDTH: &str = "2304";
 const CAPTURE_HEIGHT: &str = "1296";
 
-/// The all-sky IMX708 tuning file, installed next to `config/production.yaml` by the deploy
-/// script and resolved from the service's working directory.
-const TUNING_FILE: &str = "config/imx708.json";
+/// The VC4-pipeline IMX708 tuning file (Pi 1–4, Zero, CM4), installed next to
+/// `config/production.yaml` by the deploy script and resolved from the service's working
+/// directory.
+const TUNING_FILE_VC4: &str = "config/imx708.json";
+/// The PiSP-pipeline IMX708 tuning file used by Pi 5 / CM5.
+const TUNING_FILE_PISP: &str = "config/imx708-pisp.json";
+
+/// Picks the tuning file whose `target` matches the running host's libcamera pipeline.
+fn tuning_file() -> &'static str {
+    let compatible = std::fs::read("/proc/device-tree/compatible").unwrap_or_default();
+    tuning_file_for_compatible(&String::from_utf8_lossy(&compatible))
+}
+
+/// Pi 5 and its derivatives use the `PiSP` pipeline; every earlier Pi uses VC4.
+fn tuning_file_for_compatible(compatible: &str) -> &'static str {
+    if compatible
+        .split('\0')
+        .any(|entry| entry.starts_with("raspberrypi,5"))
+    {
+        TUNING_FILE_PISP
+    } else {
+        TUNING_FILE_VC4
+    }
+}
 
 /// Which command-line dialect the resolved tool speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,10 +157,11 @@ impl Flavor {
     /// toward longer shutter times and lower gain for a dark night sky while still settling on
     /// short frames in daylight. `--awb daylight` pins white balance because a mostly uniform
     /// night sky gives auto white balance no neutral reference. `--tuning-file` supplies the
-    /// all-sky tuning file whose `long` profile reaches 48.8 s at a 4x gain ceiling.
-    const fn capture_args(self) -> &'static [&'static str] {
+    /// all-sky tuning file whose `long` profile reaches 48.8 s at a 4x gain ceiling; its target
+    /// must match the host pipeline (VC4 or `PiSP`).
+    fn capture_args(self, tuning_file: &'static str) -> Vec<&'static str> {
         match self {
-            Self::Libcamera => &[
+            Self::Libcamera => vec![
                 "-n",
                 "--width",
                 CAPTURE_WIDTH,
@@ -143,10 +172,10 @@ impl Flavor {
                 "--awb",
                 "daylight",
                 "--tuning-file",
-                TUNING_FILE,
+                tuning_file,
             ],
             // raspistill calls the long-exposure AE preset `night` and daylight `sunny`.
-            Self::Legacy => &[
+            Self::Legacy => vec![
                 "-n",
                 "--width",
                 CAPTURE_WIDTH,
@@ -162,13 +191,13 @@ impl Flavor {
 }
 
 /// Runs one capture with the configured all-sky flags; `-o` names the file.
-fn run_capture(tool: &Path, output: &Path) -> Result<(), HardwareError> {
+fn run_capture(tool: &Path, tuning_file: &'static str, output: &Path) -> Result<(), HardwareError> {
     // Remove any previous file first so a success cannot be an old frame, and a failure cannot
     // leave one behind.
     let _ = std::fs::remove_file(output);
 
     let result = Command::new(tool)
-        .args(Flavor::of(tool).capture_args())
+        .args(Flavor::of(tool).capture_args(tuning_file))
         .arg("-o")
         .arg(output)
         .output()
@@ -270,7 +299,10 @@ while [ "$#" -gt 0 ]; do
 done
 printf '\377\330fake\377\331' > "$out""#,
             );
-            let camera = PiCamera { tool: Some(tool) };
+            let camera = PiCamera {
+                tool: Some(tool),
+                tuning_file: TUNING_FILE_VC4,
+            };
             let output_dir = dir.join("nested").join("frames");
 
             camera
@@ -302,7 +334,10 @@ done
 printf '%s' "${flags# }" > "$out.args"
 printf '\377\330fake\377\331' > "$out""#,
             );
-            let camera = PiCamera { tool: Some(tool) };
+            let camera = PiCamera {
+                tool: Some(tool),
+                tuning_file: TUNING_FILE_VC4,
+            };
             let output_dir = dir.join("frames");
 
             camera
@@ -329,7 +364,7 @@ printf '\377\330fake\377\331' > "$out""#,
             Flavor::Libcamera
         );
         assert_eq!(
-            Flavor::Libcamera.capture_args(),
+            Flavor::Libcamera.capture_args(TUNING_FILE_VC4),
             [
                 "-n",
                 "--width",
@@ -345,7 +380,23 @@ printf '\377\330fake\377\331' > "$out""#,
             ]
         );
         assert_eq!(
-            Flavor::Legacy.capture_args(),
+            Flavor::Libcamera.capture_args(TUNING_FILE_PISP),
+            [
+                "-n",
+                "--width",
+                "2304",
+                "--height",
+                "1296",
+                "--exposure",
+                "long",
+                "--awb",
+                "daylight",
+                "--tuning-file",
+                "config/imx708-pisp.json"
+            ]
+        );
+        assert_eq!(
+            Flavor::Legacy.capture_args(TUNING_FILE_VC4),
             [
                 "-n",
                 "--width",
@@ -360,9 +411,32 @@ printf '\377\330fake\377\331' > "$out""#,
         );
     }
 
+    #[test]
+    fn chooses_the_tuning_file_for_the_pi_pipeline() {
+        for compatible in [
+            "raspberrypi,5-model-b\0brcm,bcm2712",
+            "raspberrypi,5-compute-module\0brcm,bcm2712",
+            "raspberrypi,500\0brcm,bcm2712",
+        ] {
+            assert_eq!(tuning_file_for_compatible(compatible), TUNING_FILE_PISP);
+        }
+        for compatible in [
+            "raspberrypi,4-model-b\0brcm,bcm2711",
+            "raspberrypi,3-model-b\0brcm,bcm2837",
+            "raspberrypi,2-model-b\0brcm,bcm2836",
+            "raspberrypi,model-zero-w\0brcm,bcm2835",
+            "",
+        ] {
+            assert_eq!(tuning_file_for_compatible(compatible), TUNING_FILE_VC4);
+        }
+    }
+
     #[tokio::test]
     async fn a_missing_tool_is_unavailable() {
-        let camera = PiCamera { tool: None };
+        let camera = PiCamera {
+            tool: None,
+            tuning_file: TUNING_FILE_VC4,
+        };
         let dir =
             std::env::temp_dir().join(format!("sagan-pi-camera-missing-{}", std::process::id()));
         assert_eq!(
@@ -381,7 +455,10 @@ printf '\377\330fake\377\331' > "$out""#,
                 r#"echo 'ERROR: *** no cameras available ***' >&2
 exit 1"#,
             );
-            let camera = PiCamera { tool: Some(tool) };
+            let camera = PiCamera {
+                tool: Some(tool),
+                tuning_file: TUNING_FILE_VC4,
+            };
 
             assert_eq!(
                 camera.capture(&dir, "frame.jpg").await,
@@ -405,7 +482,10 @@ exit 1"#,
                 r#"echo 'camera pipeline failed' >&2
 exit 1"#,
             );
-            let camera = PiCamera { tool: Some(tool) };
+            let camera = PiCamera {
+                tool: Some(tool),
+                tuning_file: TUNING_FILE_VC4,
+            };
 
             let err = camera
                 .capture(&dir, "frame.jpg")
