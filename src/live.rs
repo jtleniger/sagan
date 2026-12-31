@@ -221,10 +221,13 @@ pub async fn refresh(ctx: &AppContext) -> Result<Live> {
             frame: Some(frame),
             note: None,
         }),
-        Err(err) => Ok(Live {
-            frame: newest(&dir),
-            note: Some(err.to_string()),
-        }),
+        Err(err) => {
+            tracing::warn!(error = %err, dir = %dir.display(), "live capture failed");
+            Ok(Live {
+                frame: newest(&dir),
+                note: Some(err.to_string()),
+            })
+        }
     }
 }
 
