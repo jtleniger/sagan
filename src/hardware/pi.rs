@@ -97,6 +97,10 @@ fn is_executable(path: &Path) -> bool {
 const CAPTURE_WIDTH: &str = "2304";
 const CAPTURE_HEIGHT: &str = "1296";
 
+/// The all-sky IMX708 tuning file, installed next to `config/production.yaml` by the deploy
+/// script and resolved from the service's working directory.
+const TUNING_FILE: &str = "config/imx708.json";
+
 /// Which command-line dialect the resolved tool speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Flavor {
@@ -119,10 +123,13 @@ impl Flavor {
     ///
     /// No `--shutter` or `--gain` is passed: those would turn auto exposure off. `-n` only hides
     /// the preview window; the tool still runs its settle period (libcamera's default 5 s
-    /// timeout) so the AE/AWB algorithms see frames before the capture. `--exposure long` biases
-    /// auto exposure toward longer shutter times and lower gain for a dark night sky while still
-    /// settling on short frames in daylight. `--awb daylight` pins white balance because a mostly
-    /// uniform night sky gives auto white balance no neutral reference.
+    /// timeout) so the AE/AWB algorithms see frames before the capture. That timeout is checked
+    /// after each completed frame, so a long exposure stretches the settle period naturally
+    /// without making daylight captures wait longer. `--exposure long` biases auto exposure
+    /// toward longer shutter times and lower gain for a dark night sky while still settling on
+    /// short frames in daylight. `--awb daylight` pins white balance because a mostly uniform
+    /// night sky gives auto white balance no neutral reference. `--tuning-file` supplies the
+    /// all-sky tuning file whose `long` profile reaches 48.8 s at a 4x gain ceiling.
     const fn capture_args(self) -> &'static [&'static str] {
         match self {
             Self::Libcamera => &[
@@ -135,6 +142,8 @@ impl Flavor {
                 "long",
                 "--awb",
                 "daylight",
+                "--tuning-file",
+                TUNING_FILE,
             ],
             // raspistill calls the long-exposure AE preset `night` and daylight `sunny`.
             Self::Legacy => &[
@@ -305,7 +314,8 @@ printf '\377\330fake\377\331' > "$out""#,
                 .expect("the fake tool records its arguments");
             assert_eq!(
                 args,
-                "-n --width 2304 --height 1296 --exposure long --awb daylight"
+                "-n --width 2304 --height 1296 --exposure long --awb daylight --tuning-file \
+                 config/imx708.json"
             );
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -329,7 +339,9 @@ printf '\377\330fake\377\331' > "$out""#,
                 "--exposure",
                 "long",
                 "--awb",
-                "daylight"
+                "daylight",
+                "--tuning-file",
+                "config/imx708.json"
             ]
         );
         assert_eq!(
