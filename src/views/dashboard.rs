@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::{
+    captures::{CaptureActivity, DASHBOARD_WINDOW_HOURS},
     monitor::{DiskSample, SystemSample},
     views::system::{bytes, percent},
 };
@@ -104,6 +105,28 @@ fn disk_status(disk: Option<&DiskSample>) -> StatusItemView {
     )
 }
 
+/// The `Captures` tile: succeeded capture runs in the rolling window against the schedule's
+/// expected slots. Caught up is Good, one missing is OK, two or more missing is a Problem; a
+/// schedule edge the server's clock cannot resolve is Unknown.
+fn captures_status(activity: &CaptureActivity) -> StatusItemView {
+    let level = match activity.expected {
+        None => StatusLevel::Unknown,
+        Some(expected) if activity.count >= expected => StatusLevel::Good,
+        Some(expected) if expected - activity.count == 1 => StatusLevel::Ok,
+        Some(_) => StatusLevel::Problem,
+    };
+    let noun = if activity.count == 1 {
+        "capture"
+    } else {
+        "captures"
+    };
+    let text = format!(
+        "{} {noun} in the last {DASHBOARD_WINDOW_HOURS} hours",
+        activity.count
+    );
+    StatusItemView::new("Captures", level, &text)
+}
+
 /// Everything `assets/views/dashboard/index.html` reads beyond the shell's
 /// `user`/`active` and the Live card's own `live` key (`crate::live`).
 #[derive(Debug, Serialize)]
@@ -112,13 +135,14 @@ pub struct DashboardView {
 }
 
 impl DashboardView {
-    /// The dashboard's tiles. `Disk` is the live reading from the shared monitor; the other
-    /// three still stand in for readings that are not wired up yet.
+    /// The dashboard's tiles. `Captures` counts succeeded capture runs against the configured
+    /// schedule and `Disk` is the live reading from the shared monitor; `Backup` and `Reclaim`
+    /// still stand in for readings that are not wired up yet.
     #[must_use]
-    pub fn from_sample(sample: &SystemSample) -> Self {
+    pub fn new(sample: &SystemSample, captures: &CaptureActivity) -> Self {
         Self {
             status: vec![
-                StatusItemView::new("Captures", StatusLevel::Good, "14 captures today"),
+                captures_status(captures),
                 disk_status(sample.disk.as_ref()),
                 // A stale backup is what a red tile looks like; the value stands in for a
                 // reading that would compare the last backup's age against a threshold.
@@ -224,5 +248,49 @@ mod tests {
         assert_eq!(item.name, "Disk");
         assert_eq!(item.status, "Unknown");
         assert_eq!(item.text, "No disk reported by this host");
+    }
+
+    #[test]
+    fn captures_status_counts_a_rolling_day_and_marks_missing_slots() {
+        let caught_up = captures_status(&CaptureActivity {
+            count: 24,
+            expected: Some(24),
+        });
+        assert_eq!(caught_up.name, "Captures");
+        assert_eq!(caught_up.status, "Good");
+        assert_eq!(caught_up.text, "24 captures in the last 24 hours");
+
+        let one_missing = captures_status(&CaptureActivity {
+            count: 23,
+            expected: Some(24),
+        });
+        assert_eq!(one_missing.status, "OK");
+        assert_eq!(one_missing.text, "23 captures in the last 24 hours");
+
+        let behind = captures_status(&CaptureActivity {
+            count: 14,
+            expected: Some(24),
+        });
+        assert_eq!(behind.status, "Problem");
+        assert_eq!(behind.text, "14 captures in the last 24 hours");
+
+        let single = captures_status(&CaptureActivity {
+            count: 1,
+            expected: Some(24),
+        });
+        assert_eq!(single.status, "Problem");
+        assert_eq!(single.text, "1 capture in the last 24 hours");
+    }
+
+    #[test]
+    fn captures_status_is_unknown_when_the_schedule_cannot_resolve() {
+        let item = captures_status(&CaptureActivity {
+            count: 3,
+            expected: None,
+        });
+
+        assert_eq!(item.name, "Captures");
+        assert_eq!(item.status, "Unknown");
+        assert_eq!(item.text, "3 captures in the last 24 hours");
     }
 }

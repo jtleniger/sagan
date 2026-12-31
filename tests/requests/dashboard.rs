@@ -2,7 +2,10 @@ use loco_rs::{app::AppContext, prelude::cookie, testing::prelude::*};
 use sagan::{
     app::App,
     camera_lock::CameraLock,
-    models::users::{self, Model, RegisterParams},
+    models::{
+        job_runs::{self, Status},
+        users::{self, Model, RegisterParams},
+    },
 };
 use serial_test::serial;
 
@@ -11,6 +14,18 @@ const PASSWORD: &str = "1234";
 /// Where `config/test.yaml` points `settings.live.dir`; the test resolves the same relative
 /// path against the same process CWD, so the two cannot disagree.
 const LIVE_DIR: &str = "target/test-live";
+
+/// One succeeded capture run in the last 24 hours, so the dashboard's rolling window counts it.
+async fn record_capture_success(ctx: &AppContext) {
+    let slot = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let claimed = job_runs::Model::claim(&ctx.db, "capture", slot, slot)
+        .await
+        .expect("the claim runs")
+        .expect("the slot is free");
+    job_runs::Model::finish(&ctx.db, claimed.id, Status::Succeeded, Some("ok"), slot)
+        .await
+        .expect("the run closes");
+}
 
 /// The request harness drops cookies between calls unless asked to keep them.
 fn session() -> RequestConfig {
@@ -78,6 +93,7 @@ async fn dashboard_renders_the_signed_in_user() {
         // Start from no live frame so the card is deterministic: the placeholder, not whatever a
         // previous test or a running dev server left behind.
         let _ = std::fs::remove_dir_all(LIVE_DIR);
+        record_capture_success(&ctx).await;
 
         let login = request
             .post("/login")
@@ -108,8 +124,8 @@ async fn dashboard_renders_the_signed_in_user() {
             r#"src="/static/js/live.js""#,
             r#"src="/static/img/no-capture-available.svg""#,
             "Waiting for the first frame from the camera.",
-            // Status: name and badge text for the tiles the controller supplies.
-            "14 captures today",
+            // Status: one succeeded capture slot in the rolling day, not the old static placeholder.
+            "1 capture in the last 24 hours",
             // Disk: the live reading from the shared monitor. The volume the test runner sits
             // on is not fixed, so only the shape of the line is asserted here.
             "free of ",
