@@ -4,7 +4,11 @@ use chrono::{Duration, Utc};
 use loco_rs::{app::AppContext, testing::prelude::*};
 use sagan::{
     app::App,
+    backups::BackupSettings,
+    captures::CaptureInterval,
+    jobs::{self, PeriodicJob},
     models::{
+        app_settings,
         job_runs::{self, Model, Status},
         users::{self, RegisterParams},
     },
@@ -89,6 +93,62 @@ async fn jobs_lists_the_registered_job_and_a_recorded_run() {
             "Page 1 of 1",
             // The page loads the timestamp script, so it has to keep the base's own head.
             "https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4",
+        ] {
+            assert!(
+                body.contains(expected),
+                "expected {expected:?} on the jobs page, got: {body}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn jobs_lists_backup_disabled_then_configured_and_a_queued_badge() {
+    request_with_config::<App, _, _>(session(), |request, ctx| async move {
+        create_user(&ctx).await;
+        let login = request
+            .post("/login")
+            .form(&[("email", EMAIL), ("password", PASSWORD)])
+            .await;
+        assert_eq!(login.status_code(), 303);
+
+        let body = request.get("/jobs").await.text();
+        for expected in [
+            "backup",
+            "Uploads new captures to Backblaze B2.",
+            "Disabled",
+        ] {
+            assert!(
+                body.contains(expected),
+                "expected {expected:?} for the unconfigured backup job, got: {body}"
+            );
+        }
+
+        app_settings::Model::save_backup_settings(
+            &ctx.db,
+            &BackupSettings {
+                enabled: true,
+                interval: CaptureInterval::EveryMinutes { minutes: 15 },
+                endpoint: "http://127.0.0.1:9".to_string(),
+                bucket: "b".to_string(),
+                access_key: "ak".to_string(),
+                secret_key: "sk".to_string(),
+            },
+        )
+        .await
+        .expect("the backup settings should save");
+        Model::request(&ctx.db, jobs::BACKUP.name(), Utc::now())
+            .await
+            .expect("the request runs")
+            .expect("the request row should insert");
+
+        let body = request.get("/jobs").await.text();
+        for expected in [
+            "Every 15 minutes",
+            ">queued<",
+            "bg-violet-100 text-violet-800",
         ] {
             assert!(
                 body.contains(expected),

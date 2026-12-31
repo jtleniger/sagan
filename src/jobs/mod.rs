@@ -6,12 +6,13 @@
 //! (`crate::tasks::periodic_work`) and the `/jobs` page both work through this trait, so a job
 //! added here cannot be declared in one and be invisible in the other.
 
+pub mod backup;
 pub mod capture;
 
 use chrono::{DateTime, Duration, Local, Utc};
 use loco_rs::{app::AppContext, Result};
 
-use crate::jobs::capture::CaptureJob;
+use crate::jobs::{backup::BackupJob, capture::CaptureJob};
 
 /// One periodic job.
 ///
@@ -54,11 +55,14 @@ pub trait PeriodicJob: Send + Sync {
     async fn run(&self, ctx: &AppContext) -> Result<String>;
 }
 
-/// The one job this app runs today. `ReclaimJob` and `SyncJob` are what a later change adds.
+/// The capture job's static instance.
 pub static CAPTURE: CaptureJob = CaptureJob;
+
+/// The backup job's static instance.
+pub static BACKUP: BackupJob = BackupJob;
 
 /// Every registered job, in the order the dispatcher runs them and the page lists them.
 #[must_use]
 pub fn configured() -> Vec<&'static dyn PeriodicJob> {
-    vec![&CAPTURE]
+    vec![&CAPTURE, &BACKUP]
 }

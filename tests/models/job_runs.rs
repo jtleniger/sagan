@@ -4,7 +4,9 @@ use chrono::{DateTime, Duration, Utc};
 use loco_rs::testing::prelude::*;
 use sagan::{
     app::App,
-    models::job_runs::{self, Model, Status, ABANDONED_DETAIL, FAILED, RETENTION_DAYS, RUNNING},
+    models::job_runs::{
+        self, Model, Status, ABANDONED_DETAIL, FAILED, QUEUED, RETENTION_DAYS, RUNNING,
+    },
 };
 use sea_orm::{EntityTrait, PaginatorTrait};
 use serial_test::serial;
@@ -237,6 +239,103 @@ async fn count_succeeded_between_counts_only_succeeded_slots_in_the_range() {
         count, 2,
         "only succeeded capture slots at the inclusive range bounds count"
     );
+}
+
+/// A manual request inserts one queued row, refuses a second while one waits, and transitions
+/// atomically when a dispatcher takes it.
+#[tokio::test]
+#[serial]
+async fn a_queued_request_round_trips_and_starts_once() {
+    let boot = boot_test::<App>().await.expect("the app should boot");
+    let db = &boot.app_context.db;
+
+    assert!(Model::queued(db, "backup")
+        .await
+        .expect("the read runs")
+        .is_none());
+
+    let requested = Model::request(db, "backup", at(10))
+        .await
+        .expect("the request runs")
+        .expect("the first request inserts");
+    assert_eq!(requested.status, QUEUED);
+    assert_eq!(requested.detail.as_deref(), Some("manual"));
+    assert_eq!(requested.slot_at.with_timezone(&Utc), at(10));
+
+    assert!(
+        Model::request(db, "backup", at(11))
+            .await
+            .expect("the request runs")
+            .is_none(),
+        "a second request while one is queued inserts nothing"
+    );
+
+    let queued = Model::queued(db, "backup")
+        .await
+        .expect("the read runs")
+        .expect("the queued row exists");
+    assert_eq!(queued.id, requested.id);
+
+    assert!(Model::start_queued(db, queued.id, at(12))
+        .await
+        .expect("the transition runs"));
+    assert!(
+        !Model::start_queued(db, queued.id, at(13))
+            .await
+            .expect("the second transition runs"),
+        "a queued row starts at most once"
+    );
+
+    let started = job_runs::Entity::find_by_id(queued.id)
+        .one(db)
+        .await
+        .expect("the row reads")
+        .expect("the row exists");
+    assert_eq!(started.status, RUNNING);
+    assert_eq!(started.started_at.with_timezone(&Utc), at(12));
+    assert!(Model::queued(db, "backup")
+        .await
+        .expect("the read runs")
+        .is_none());
+}
+
+/// Cancelling removes only the target job's queued rows; running rows and other jobs stay.
+#[tokio::test]
+#[serial]
+async fn cancel_queued_removes_only_the_jobs_queued_rows() {
+    let boot = boot_test::<App>().await.expect("the app should boot");
+    let db = &boot.app_context.db;
+
+    let requested = Model::request(db, "backup", at(0))
+        .await
+        .expect("the request runs")
+        .expect("the request inserts");
+    Model::request(db, "sync", at(0))
+        .await
+        .expect("the request runs")
+        .expect("the other request inserts");
+    let running = claim(db, "capture", at(0)).await;
+
+    assert_eq!(
+        Model::cancel_queued(db, "backup")
+            .await
+            .expect("the delete runs"),
+        1
+    );
+    assert!(job_runs::Entity::find_by_id(requested.id)
+        .one(db)
+        .await
+        .expect("the row reads")
+        .is_none());
+    assert!(Model::queued(db, "sync")
+        .await
+        .expect("the read runs")
+        .is_some());
+    assert!(job_runs::Entity::find_by_id(running.id)
+        .one(db)
+        .await
+        .expect("the row reads")
+        .is_some());
 }
 
 /// A fresh database has no runs, and the newest read says so rather than erroring.

@@ -1,6 +1,9 @@
 use serde::Serialize;
 
-use crate::captures::{CaptureInterval, CaptureParams, KINDS, MAX_MINUTES};
+use crate::{
+    backups::{current_label, BackupParams, BackupSettings},
+    captures::{CaptureInterval, CaptureParams, KINDS, MAX_MINUTES},
+};
 
 /// What the number input shows when the stored interval is not an `every_minutes` one: switching
 /// the radio lands on a usable interval instead of an empty box.
@@ -62,5 +65,58 @@ impl CapturesView {
         }
 
         view
+    }
+}
+
+/// The Configuration page's Backups section: whether backups are enabled, the interval and
+/// Backblaze fields the form opens with. The stored secret is never part of this view.
+#[derive(Debug, Serialize)]
+pub struct BackupView {
+    /// The `Enable backups` checkbox.
+    pub enabled: bool,
+    /// One line describing the stored backup state, e.g. `Enabled, Every hour`.
+    pub current: String,
+    /// The interval form, shared with Captures.
+    pub interval: CapturesView,
+    pub endpoint: String,
+    pub bucket: String,
+    pub access_key: String,
+    /// Whether a secret is stored; the form never renders it.
+    pub secret_stored: bool,
+}
+
+impl BackupView {
+    /// The section as the page opens it: the stored settings fill the form.
+    #[must_use]
+    pub fn from_settings(settings: &BackupSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            current: current_label(settings),
+            interval: CapturesView::from_interval(&settings.interval),
+            endpoint: settings.endpoint.clone(),
+            bucket: settings.bucket.clone(),
+            access_key: settings.access_key.clone(),
+            secret_stored: !settings.secret_key.is_empty(),
+        }
+    }
+
+    /// The section after a rejected save: `current` still describes what is stored, while the
+    /// form keeps what was typed. The secret is never echoed back.
+    #[must_use]
+    pub fn rejected(stored: &BackupSettings, params: &BackupParams) -> Self {
+        let capture_params = CaptureParams {
+            kind: params.kind.clone(),
+            minutes: params.minutes.clone(),
+            at: params.at.clone(),
+        };
+        Self {
+            enabled: params.enabled.is_some(),
+            current: current_label(stored),
+            interval: CapturesView::rejected(&stored.interval, &capture_params),
+            endpoint: params.endpoint.clone(),
+            bucket: params.bucket.clone(),
+            access_key: params.access_key.clone(),
+            secret_stored: !stored.secret_key.is_empty(),
+        }
     }
 }

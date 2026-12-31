@@ -1,4 +1,5 @@
 pub mod app;
+pub mod backups;
 pub mod camera_lock;
 pub mod captures;
 pub mod controllers;

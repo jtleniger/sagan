@@ -7,4 +7,5 @@ pub mod system;
 
 pub mod configuration;
 
+pub mod backups;
 pub mod captures;

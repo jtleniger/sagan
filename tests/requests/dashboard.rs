@@ -1,13 +1,19 @@
+use chrono::{Duration, Utc};
 use loco_rs::{app::AppContext, prelude::cookie, testing::prelude::*};
 use sagan::{
     app::App,
+    backups::BackupSettings,
     camera_lock::CameraLock,
+    captures::CaptureInterval,
     models::{
+        app_settings,
         job_runs::{self, Status},
         users::{self, Model, RegisterParams},
     },
 };
 use serial_test::serial;
+
+use crate::support::s3::MockS3;
 
 const EMAIL: &str = "test@loco.com";
 const PASSWORD: &str = "1234";
@@ -129,7 +135,7 @@ async fn dashboard_renders_the_signed_in_user() {
             // Disk: the live reading from the shared monitor. The volume the test runner sits
             // on is not fixed, so only the shape of the line is asserted here.
             "free of ",
-            "Last backed up captures at 2026-09-26 03:00:00 UTC",
+            "Backup is disabled",
             "Last reclaimed space at 2026-09-27 04:30:00 UTC; 1.2 GB freed",
         ] {
             assert!(
@@ -319,6 +325,125 @@ async fn dashboard_redirects_to_login_after_logout() {
 
         assert_eq!(res.status_code(), 303);
         assert_eq!(res.header("location"), "/login");
+    })
+    .await;
+}
+
+fn backup_settings(mock: &MockS3) -> BackupSettings {
+    BackupSettings {
+        enabled: true,
+        interval: CaptureInterval::Hourly,
+        endpoint: mock.endpoint().to_string(),
+        bucket: mock.bucket().to_string(),
+        access_key: "ak".to_string(),
+        secret_key: "sk".to_string(),
+    }
+}
+
+/// The `<li>` of the dashboard's Backup tile, so its badge and text are checked together.
+fn backup_tile(body: &str) -> &str {
+    let start = body
+        .find(">Backup</div>")
+        .expect("the backup tile should render");
+    let rest = &body[start..];
+    let end = rest.find("</li>").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+#[tokio::test]
+#[serial]
+async fn dashboard_backup_tile_reports_a_fresh_bucket() {
+    request_with_config::<App, _, _>(session(), |request, ctx| async move {
+        create_user(&ctx).await;
+        let mock = MockS3::start().await;
+        mock.seed_at(
+            "captures/1790000000000.jpg",
+            Utc::now() - Duration::hours(1) - Duration::seconds(5),
+        );
+        app_settings::Model::save_backup_settings(&ctx.db, &backup_settings(&mock))
+            .await
+            .expect("the backup settings should save");
+
+        let login = request
+            .post("/login")
+            .form(&[("email", EMAIL), ("password", PASSWORD)])
+            .await;
+        assert_eq!(login.status_code(), 303);
+
+        let body = request.get("/").await.text();
+        let tile = backup_tile(&body);
+        assert!(
+            tile.contains(">Good</span>"),
+            "expected a Good backup tile, got: {tile}"
+        );
+        assert!(
+            tile.contains("1 file backed up; latest 1 hour ago"),
+            "expected the fresh backup text, got: {tile}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn dashboard_backup_tile_problems_when_the_latest_is_older_than_a_day() {
+    request_with_config::<App, _, _>(session(), |request, ctx| async move {
+        create_user(&ctx).await;
+        let mock = MockS3::start().await;
+        mock.seed_at(
+            "captures/1790000000000.jpg",
+            Utc::now() - Duration::hours(25),
+        );
+        app_settings::Model::save_backup_settings(&ctx.db, &backup_settings(&mock))
+            .await
+            .expect("the backup settings should save");
+
+        let login = request
+            .post("/login")
+            .form(&[("email", EMAIL), ("password", PASSWORD)])
+            .await;
+        assert_eq!(login.status_code(), 303);
+
+        let body = request.get("/").await.text();
+        let tile = backup_tile(&body);
+        assert!(
+            tile.contains(">Problem</span>"),
+            "expected a Problem backup tile, got: {tile}"
+        );
+        assert!(
+            tile.contains("1 file backed up; latest 1 day ago"),
+            "expected the stale backup text, got: {tile}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn dashboard_backup_tile_problems_on_an_empty_bucket() {
+    request_with_config::<App, _, _>(session(), |request, ctx| async move {
+        create_user(&ctx).await;
+        let mock = MockS3::start().await;
+        app_settings::Model::save_backup_settings(&ctx.db, &backup_settings(&mock))
+            .await
+            .expect("the backup settings should save");
+
+        let login = request
+            .post("/login")
+            .form(&[("email", EMAIL), ("password", PASSWORD)])
+            .await;
+        assert_eq!(login.status_code(), 303);
+
+        let body = request.get("/").await.text();
+        let tile = backup_tile(&body);
+        assert!(
+            tile.contains(">Problem</span>"),
+            "expected a Problem backup tile, got: {tile}"
+        );
+        assert!(
+            tile.contains("No files backed up yet"),
+            "expected the empty-bucket text, got: {tile}"
+        );
     })
     .await;
 }

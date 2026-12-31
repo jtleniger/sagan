@@ -2,6 +2,7 @@ use axum::{body::Body, http::StatusCode};
 use chrono::{Duration, Local, Utc};
 
 use crate::{
+    backups,
     captures::{self, CaptureActivity},
     controllers::{current_user, monitor},
     jobs::{self, PeriodicJob},
@@ -35,6 +36,8 @@ async fn index(
         job_runs::Model::count_succeeded_between(&ctx.db, jobs::CAPTURE.name(), end - window, end)
             .await?;
     let captures = CaptureActivity::new(count, settings.interval, now, window);
+    let backup_settings = app_settings::Model::backup_settings(&ctx.db).await?;
+    let backup = backups::dashboard_reading(&backup_settings).await;
 
     format::render().view(
         &v,
@@ -42,7 +45,7 @@ async fn index(
         data!({
             "user": user,
             "active": "dashboard",
-            "dashboard": DashboardView::new(&monitor.sample(), &captures),
+            "dashboard": DashboardView::new(&monitor.sample(), &captures, &backup, end.with_timezone(&Utc)),
             // The Live card's own payload, a top-level key like the system page's `sample`.
             "live": live::snapshot(&ctx)?,
         }),

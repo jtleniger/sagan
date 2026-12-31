@@ -1,8 +1,13 @@
 use crate::{
+    backups::BackupParams,
     captures::{CaptureParams, CaptureSettings},
     controllers::current_user,
-    models::app_settings,
-    views::{configuration::CapturesView, user::UserView},
+    jobs::{self, PeriodicJob},
+    models::{app_settings, job_runs},
+    views::{
+        configuration::{BackupView, CapturesView},
+        user::UserView,
+    },
 };
 use axum::http::StatusCode;
 use loco_rs::prelude::*;
@@ -28,11 +33,13 @@ async fn index(
     };
 
     let settings = app_settings::Model::capture_settings(&ctx.db).await?;
+    let backup_settings = app_settings::Model::backup_settings(&ctx.db).await?;
 
     render_page(
         &v,
         &user,
         &CapturesView::from_interval(&settings.interval),
+        &BackupView::from_settings(&backup_settings),
         None,
         params.saved.is_some(),
     )
@@ -58,10 +65,12 @@ async fn save_captures(
     let interval = match params.interval() {
         Ok(interval) => interval,
         Err(message) => {
+            let backup_settings = app_settings::Model::backup_settings(&ctx.db).await?;
             return render_page(
                 &v,
                 &user,
                 &CapturesView::rejected(&settings.interval, &params),
+                &BackupView::from_settings(&backup_settings),
                 Some(&message),
                 false,
             );
@@ -73,12 +82,54 @@ async fn save_captures(
     format::redirect("/configuration?saved=1")
 }
 
+/// `POST /configuration/backups` — save the Backups settings.
+///
+/// A rejected submission re-renders the page (422) with the message and the values as typed; a
+/// saved one redirects. Disabling backups cancels any queued manual request.
+#[debug_handler]
+async fn save_backups(
+    ViewEngine(v): ViewEngine<TeraView>,
+    auth: Option<auth::JWT>,
+    State(ctx): State<AppContext>,
+    Form(params): Form<BackupParams>,
+) -> Result<Response> {
+    let Some(user) = current_user(&ctx, auth).await? else {
+        return format::redirect("/login");
+    };
+
+    let stored = app_settings::Model::backup_settings(&ctx.db).await?;
+
+    let settings = match params.settings(&stored) {
+        Ok(settings) => settings,
+        Err(message) => {
+            let capture_settings = app_settings::Model::capture_settings(&ctx.db).await?;
+            return render_page(
+                &v,
+                &user,
+                &CapturesView::from_interval(&capture_settings.interval),
+                &BackupView::rejected(&stored, &params),
+                Some(&message),
+                false,
+            );
+        }
+    };
+
+    app_settings::Model::save_backup_settings(&ctx.db, &settings).await?;
+
+    if !settings.enabled {
+        job_runs::Model::cancel_queued(&ctx.db, jobs::BACKUP.name()).await?;
+    }
+
+    format::redirect("/configuration?saved=1")
+}
+
 /// Renders the page; a message means the submission was rejected, which is a 422 rather than a
 /// successful 200 with an error banner.
 fn render_page(
     v: &TeraView,
     user: &UserView,
     captures: &CapturesView,
+    backup: &BackupView,
     error: Option<&str>,
     saved: bool,
 ) -> Result<Response> {
@@ -95,6 +146,7 @@ fn render_page(
             "user": user,
             "active": "configuration",
             "captures": captures,
+            "backup": backup,
             "error": error,
             "saved": saved,
         }),
@@ -106,4 +158,5 @@ pub fn routes() -> Routes {
         .prefix("/configuration")
         .add("/", get(index))
         .add("/captures", post(save_captures))
+        .add("/backups", post(save_backups))
 }
