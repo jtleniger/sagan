@@ -103,6 +103,7 @@ chmod 0640 "$env_file"
 # the next start uses the new file, so installing does not hit "Text file busy".
 install_file "$stage/sagan" "$app_dir/sagan" 0755
 install_file "$stage/production.yaml" "$app_dir/config/production.yaml" 0644
+install_file "$stage/imx708.json" "$app_dir/config/imx708.json" 0644
 
 # Replace the asset tree as a unit, so a deleted template does not survive a
 # deploy. The old process is still serving requests, so keep the gap between
