@@ -157,8 +157,8 @@ impl Flavor {
     /// toward longer shutter times and lower gain for a dark night sky while still settling on
     /// short frames in daylight. `--awb daylight` pins white balance because a mostly uniform
     /// night sky gives auto white balance no neutral reference. `--tuning-file` supplies the
-    /// all-sky tuning file whose `long` profile reaches 48.8 s at a 4x gain ceiling; its target
-    /// must match the host pipeline (VC4 or `PiSP`).
+    /// all-sky tuning file whose `long` profile prefers shutter up to 48.8 s at 4x gain before
+    /// raising gain to 16x; its target must match the host pipeline (VC4 or `PiSP`).
     fn capture_args(self, tuning_file: &'static str) -> Vec<&'static str> {
         match self {
             Self::Libcamera => vec![
