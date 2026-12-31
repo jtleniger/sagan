@@ -1,7 +1,10 @@
 use loco_rs::{app::AppContext, testing::prelude::*};
 use sagan::{
     app::App,
-    models::users::{self, Model, RegisterParams},
+    models::{
+        app_settings,
+        users::{self, Model, RegisterParams},
+    },
 };
 use serial_test::serial;
 
@@ -143,6 +146,95 @@ async fn a_rejected_submission_keeps_what_was_typed() {
         assert!(
             body.contains("Currently: Every hour"),
             "a rejected submission must not be written, got: {body}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn backup_settings_save_and_keep_the_stored_secret() {
+    request_with_config::<App, _, _>(session(), |request, ctx| async move {
+        create_user(&ctx).await;
+        let login = request
+            .post("/login")
+            .form(&[("email", EMAIL), ("password", PASSWORD)])
+            .await;
+        assert_eq!(login.status_code(), 303);
+
+        let saved = request
+            .post("/configuration/backups")
+            .form(&[
+                ("enabled", "on"),
+                ("kind", "every_minutes"),
+                ("minutes", "15"),
+                ("endpoint", "https://s3.us-west-004.backblazeb2.com"),
+                ("bucket", "b"),
+                ("access_key", "ak"),
+                ("secret_key", "sk"),
+            ])
+            .await;
+        assert_eq!(saved.status_code(), 303);
+        assert_eq!(saved.header("location"), "/configuration?saved=1");
+
+        let body = request.get("/configuration").await.text();
+        for expected in [
+            "Currently: Enabled, Every 15 minutes",
+            "https://s3.us-west-004.backblazeb2.com",
+            r#"value="b""#,
+            r#"value="ak""#,
+            r#"name="secret_key""#,
+            r#"value="""#,
+            "A secret is stored. Leave blank to keep it.",
+        ] {
+            assert!(
+                body.contains(expected),
+                "expected {expected:?} on the configuration page, got: {body}"
+            );
+        }
+        assert!(
+            !body.contains("sk"),
+            "the stored secret must never be rendered, got: {body}"
+        );
+
+        // Posting again with an empty secret keeps the stored one.
+        let saved = request
+            .post("/configuration/backups")
+            .form(&[
+                ("enabled", "on"),
+                ("kind", "every_minutes"),
+                ("minutes", "15"),
+                ("endpoint", "https://s3.us-west-004.backblazeb2.com"),
+                ("bucket", "b"),
+                ("access_key", "ak"),
+                ("secret_key", ""),
+            ])
+            .await;
+        assert_eq!(saved.status_code(), 303);
+        let stored = app_settings::Model::backup_settings(&ctx.db)
+            .await
+            .expect("the backup settings should read");
+        assert_eq!(stored.secret_key, "sk");
+
+        // Re-enabling with empty fields is rejected with the endpoint message.
+        let rejected = request
+            .post("/configuration/backups")
+            .form(&[
+                ("enabled", "on"),
+                ("kind", "hourly"),
+                ("endpoint", ""),
+                ("bucket", ""),
+                ("access_key", ""),
+                ("secret_key", ""),
+            ])
+            .await;
+        assert_eq!(rejected.status_code(), 422);
+        let body = rejected.text();
+        assert!(
+            body.contains(
+                "Enter the Backblaze endpoint, for example https://s3.us-west-004.backblazeb2.com."
+            ),
+            "expected the endpoint message, got: {body}"
         );
     })
     .await;

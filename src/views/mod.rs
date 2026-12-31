@@ -1,3 +1,4 @@
+pub mod backups;
 pub mod captures;
 pub mod configuration;
 pub mod dashboard;

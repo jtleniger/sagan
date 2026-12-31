@@ -130,6 +130,17 @@ fn valid_entries(dir: &Path) -> Vec<CaptureEntry> {
     entries
 }
 
+/// Every valid `<taken_at_ms>.jpg` file in `dir`, oldest first.
+///
+/// Uses the same name validation as [`read_page`]: a missing or unreadable directory is
+/// empty, and foreign names, partial files and non-files are excluded.
+#[must_use]
+pub fn all_entries(dir: &Path) -> Vec<CaptureEntry> {
+    let mut entries = valid_entries(dir);
+    entries.sort_unstable_by_key(|entry| entry.taken_at);
+    entries
+}
+
 /// Lists the valid capture files in `dir`, newest first, and slices out the
 /// requested page.
 ///
@@ -399,24 +410,42 @@ impl CaptureParams {
     /// # Errors
     /// The message to show on the page when the submission cannot be read as an interval.
     pub fn interval(&self) -> Result<CaptureInterval, String> {
-        match self.kind.as_str() {
-            "hourly" => Ok(CaptureInterval::Hourly),
-            "every_minutes" => {
-                let minutes = self
-                    .minutes
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim()
-                    .parse::<u32>()
-                    .map_err(|_| "Enter a whole number of minutes.".to_string())?;
-                if !(1..=MAX_MINUTES).contains(&minutes) {
-                    return Err(format!("Minutes must be between 1 and {MAX_MINUTES}."));
-                }
-                Ok(CaptureInterval::EveryMinutes { minutes })
+        parse_interval(
+            &self.kind,
+            self.minutes.as_deref(),
+            self.at.as_deref(),
+            "Choose how often the camera should capture.",
+        )
+    }
+}
+
+/// Parses an interval-form submission shared by the Captures and Backups forms.
+///
+/// `choose_message` is the page-specific message shown when no known radio was chosen.
+///
+/// # Errors
+/// The message to show on the page when the submission cannot be read as an interval.
+pub fn parse_interval(
+    kind: &str,
+    minutes: Option<&str>,
+    at: Option<&str>,
+    choose_message: &str,
+) -> Result<CaptureInterval, String> {
+    match kind {
+        "hourly" => Ok(CaptureInterval::Hourly),
+        "every_minutes" => {
+            let minutes = minutes
+                .unwrap_or_default()
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| "Enter a whole number of minutes.".to_string())?;
+            if !(1..=MAX_MINUTES).contains(&minutes) {
+                return Err(format!("Minutes must be between 1 and {MAX_MINUTES}."));
             }
-            "daily_at" => parse_time(self.at.as_deref().unwrap_or_default()),
-            _ => Err("Choose how often the camera should capture.".to_string()),
+            Ok(CaptureInterval::EveryMinutes { minutes })
         }
+        "daily_at" => parse_time(at.unwrap_or_default()),
+        _ => Err(choose_message.to_string()),
     }
 }
 
@@ -793,6 +822,28 @@ mod page_tests {
             page.entries[0].taken_at,
             DateTime::from_timestamp_millis(capture_ms("2026-09-26T10:00:00.500Z"))
                 .expect("valid instant")
+        );
+    }
+
+    #[test]
+    fn all_entries_lists_oldest_first_and_ignores_foreign_files() {
+        let dir = fixture_dir();
+        write_capture(&dir, "2026-09-26T10:02:00Z", b"new");
+        write_capture(&dir, "2026-09-26T10:00:00Z", b"old");
+        std::fs::write(dir.join("notes.txt"), b"foreign").expect("foreign file");
+        std::fs::write(dir.join("123.partial.jpg"), b"partial").expect("partial file");
+
+        let names: Vec<String> = all_entries(&dir)
+            .into_iter()
+            .map(|entry| entry.filename)
+            .collect();
+
+        assert_eq!(
+            names,
+            vec![
+                format!("{}.jpg", capture_ms("2026-09-26T10:00:00Z")),
+                format!("{}.jpg", capture_ms("2026-09-26T10:02:00Z")),
+            ]
         );
     }
 

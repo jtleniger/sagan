@@ -6,7 +6,10 @@
 
 use loco_rs::prelude::*;
 
-use crate::captures::{self, CaptureSettings};
+use crate::{
+    backups::{self, BackupSettings},
+    captures::{self, CaptureSettings},
+};
 
 pub use super::_entities::app_settings::{self, ActiveModel, Entity, Model};
 
@@ -104,5 +107,28 @@ impl Model {
         settings: &CaptureSettings,
     ) -> ModelResult<Self> {
         Self::save_section(db, captures::SECTION, settings).await
+    }
+
+    /// The Backups section: what is stored, or [`BackupSettings::default`] when nothing has
+    /// been saved yet.
+    ///
+    /// # Errors
+    /// A database error, or a stored payload this build cannot read.
+    pub async fn backup_settings(db: &DatabaseConnection) -> ModelResult<BackupSettings> {
+        let Some(row) = Self::find_section(db, backups::SECTION).await? else {
+            return Ok(BackupSettings::default());
+        };
+        serde_json::from_str(&row.value).map_err(ModelError::to_msg)
+    }
+
+    /// Persists the Backups section.
+    ///
+    /// # Errors
+    /// A database error, or a payload that cannot be serialized.
+    pub async fn save_backup_settings(
+        db: &DatabaseConnection,
+        settings: &BackupSettings,
+    ) -> ModelResult<Self> {
+        Self::save_section(db, backups::SECTION, settings).await
     }
 }

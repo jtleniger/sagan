@@ -41,4 +41,61 @@
             class="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Save</button>
   </form>
 </section>
+
+<section class="mt-6 max-w-3xl rounded-lg border border-slate-200 bg-white p-4">
+  <h2 class="text-sm font-semibold text-slate-900">Backups</h2>
+  <p class="mt-1 text-sm text-slate-600">How often captures are uploaded to Backblaze B2. Currently: {{ backup.current }}.</p>
+
+  <form method="post" action="/configuration/backups" class="mt-4 space-y-3">
+    <label class="flex items-center gap-2 text-sm text-slate-700">
+      <input type="checkbox" name="enabled" {% if backup.enabled %}checked{% endif %}>
+      Enable backups
+    </label>
+    <label class="flex items-center gap-2 text-sm text-slate-700">
+      <input type="radio" name="kind" value="every_minutes" {% if backup.interval.kind == "every_minutes" %}checked{% endif %}>
+      Every
+      <input type="number" name="minutes" min="{{ backup.interval.minutes_min }}" max="{{ backup.interval.minutes_max }}" value="{{ backup.interval.minutes }}"
+             class="w-24 rounded-md border border-slate-300 px-2 py-1 text-sm">
+      minutes
+    </label>
+    <label class="flex items-center gap-2 text-sm text-slate-700">
+      <input type="radio" name="kind" value="hourly" {% if backup.interval.kind == "hourly" %}checked{% endif %}>
+      Every hour
+    </label>
+    <label class="flex items-center gap-2 text-sm text-slate-700">
+      <input type="radio" name="kind" value="daily_at" {% if backup.interval.kind == "daily_at" %}checked{% endif %}>
+      Every day at
+      <input type="time" name="at" value="{{ backup.interval.at }}"
+             class="rounded-md border border-slate-300 px-2 py-1 text-sm">
+    </label>
+    <div class="space-y-3">
+      <label class="block text-sm text-slate-700">
+        <span class="mb-1 block font-medium">Endpoint</span>
+        <input type="text" name="endpoint" value="{{ backup.endpoint }}"
+               placeholder="https://s3.us-west-004.backblazeb2.com"
+               class="w-full rounded-md border border-slate-300 px-2 py-1 text-sm">
+      </label>
+      <label class="block text-sm text-slate-700">
+        <span class="mb-1 block font-medium">Bucket</span>
+        <input type="text" name="bucket" value="{{ backup.bucket }}"
+               class="w-full rounded-md border border-slate-300 px-2 py-1 text-sm">
+      </label>
+      <label class="block text-sm text-slate-700">
+        <span class="mb-1 block font-medium">Access key</span>
+        <input type="text" name="access_key" value="{{ backup.access_key }}"
+               class="w-full rounded-md border border-slate-300 px-2 py-1 text-sm">
+      </label>
+      <label class="block text-sm text-slate-700">
+        <span class="mb-1 block font-medium">Secret key</span>
+        <input type="password" name="secret_key" value="" autocomplete="new-password"
+               class="w-full rounded-md border border-slate-300 px-2 py-1 text-sm">
+        <span class="mt-1 block text-xs text-slate-500">
+          {% if backup.secret_stored %}A secret is stored. Leave blank to keep it.{% else %}Enter the Backblaze application key secret.{% endif %}
+        </span>
+      </label>
+    </div>
+    <button type="submit"
+            class="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Save backup settings</button>
+  </form>
+</section>
 {% endblock %}

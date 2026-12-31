@@ -56,25 +56,33 @@ pub async fn dispatch(
     Ok(())
 }
 
-/// One job's tick: is a slot due, is the previous run still working, then claim, run, record.
+/// One job's tick: run a queued manual request first, else is a slot due; check the previous
+/// run is not still working, then claim, run, record.
 async fn dispatch_one(ctx: &AppContext, job: &dyn PeriodicJob, now: DateTime<Local>) -> Result<()> {
     let now_utc: DateTime<Utc> = now.with_timezone(&Utc);
+
+    if let Some(queued) = job_runs::Model::queued(&ctx.db, job.name()).await? {
+        if overlap_blocks(ctx, job, now_utc).await? {
+            return Ok(());
+        }
+        if !job_runs::Model::start_queued(&ctx.db, queued.id, now_utc).await? {
+            tracing::trace!(
+                job = job.name(),
+                run = queued.id,
+                "queued run already taken by another runner"
+            );
+            return Ok(());
+        }
+        return execute(ctx, job, queued.id).await;
+    }
 
     let Some(slot) = job.latest_slot(ctx, now).await? else {
         tracing::trace!(job = job.name(), "no slot; job disabled or unconfigured");
         return Ok(());
     };
 
-    // The overlap guard. A `running` row inside `stale_after` means the previous tick's run is
-    // still working. Outside it, the process that wrote the row is gone, so the row is
-    // abandoned — and the slot it held stays consumed, which makes the *next* slot the retry.
-    if let Some(running) = job_runs::Model::running(&ctx.db, job.name()).await? {
-        if running.age(now_utc) < job.stale_after() {
-            tracing::trace!(job = job.name(), "previous run still working; skip");
-            return Ok(());
-        }
-        tracing::warn!(job = job.name(), run = running.id, "abandoning a stale run");
-        job_runs::Model::abandon(&ctx.db, running.id, now_utc).await?;
+    if overlap_blocks(ctx, job, now_utc).await? {
+        return Ok(());
     }
 
     let Some(claimed) = job_runs::Model::claim(&ctx.db, job.name(), slot, now_utc).await? else {
@@ -82,11 +90,35 @@ async fn dispatch_one(ctx: &AppContext, job: &dyn PeriodicJob, now: DateTime<Loc
         return Ok(());
     };
 
+    execute(ctx, job, claimed.id).await
+}
+
+/// The overlap guard. A `running` row inside `stale_after` means the previous tick's run is
+/// still working. Outside it, the process that wrote the row is gone, so the row is
+/// abandoned — and the slot it held stays consumed, which makes the *next* slot the retry.
+async fn overlap_blocks(
+    ctx: &AppContext,
+    job: &dyn PeriodicJob,
+    now_utc: DateTime<Utc>,
+) -> Result<bool> {
+    if let Some(running) = job_runs::Model::running(&ctx.db, job.name()).await? {
+        if running.age(now_utc) < job.stale_after() {
+            tracing::trace!(job = job.name(), "previous run still working; skip");
+            return Ok(true);
+        }
+        tracing::warn!(job = job.name(), run = running.id, "abandoning a stale run");
+        job_runs::Model::abandon(&ctx.db, running.id, now_utc).await?;
+    }
+    Ok(false)
+}
+
+/// Runs the job inline and records its outcome on `run_id`, for both queued and scheduled runs.
+async fn execute(ctx: &AppContext, job: &dyn PeriodicJob, run_id: i64) -> Result<()> {
     let (status, detail) = match job.run(ctx).await {
         Ok(detail) => (Status::Succeeded, detail),
         Err(err) => (Status::Failed, err.to_string()),
     };
-    job_runs::Model::finish(&ctx.db, claimed.id, status, Some(&detail), Utc::now()).await?;
+    job_runs::Model::finish(&ctx.db, run_id, status, Some(&detail), Utc::now()).await?;
     tracing::info!(
         job = job.name(),
         status = status.as_str(),

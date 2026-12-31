@@ -13,10 +13,15 @@
 
 use chrono::{DateTime, Duration, Utc};
 use loco_rs::prelude::*;
-use sea_orm::{sea_query::OnConflict, TryInsertResult};
+use sea_orm::{
+    sea_query::{Expr, OnConflict},
+    TryInsertResult,
+};
 
 pub use super::_entities::job_runs::{self, ActiveModel, Column, Entity, Model};
 
+/// The `status` of a manual request waiting for the next dispatch tick.
+pub const QUEUED: &str = "queued";
 /// The `status` of a run that has not finished.
 pub const RUNNING: &str = "running";
 /// The `status` of a run that returned `Ok`.
@@ -35,6 +40,7 @@ pub const RETENTION_DAYS: i64 = 30;
 /// A run's lifecycle, as the `status` column stores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    Queued,
     Running,
     Succeeded,
     Failed,
@@ -45,6 +51,7 @@ impl Status {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Queued => QUEUED,
             Self::Running => RUNNING,
             Self::Succeeded => SUCCEEDED,
             Self::Failed => FAILED,
@@ -175,6 +182,99 @@ impl Model {
             .order_by_desc(job_runs::Column::Id)
             .one(db)
             .await?)
+    }
+
+    /// The oldest row for `job` still waiting in [`QUEUED`], if any.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn queued(db: &DatabaseConnection, job: &str) -> ModelResult<Option<Self>> {
+        Ok(job_runs::Entity::find()
+            .filter(job_runs::Column::Job.eq(job))
+            .filter(job_runs::Column::Status.eq(QUEUED))
+            .order_by_asc(job_runs::Column::SlotAt)
+            .order_by_asc(job_runs::Column::Id)
+            .one(db)
+            .await?)
+    }
+
+    /// Queues a manual run for `job`, or `None` when one is already queued or the insert
+    /// conflicts with an existing slot.
+    ///
+    /// The insert uses the same `(job, slot_at)` unique index as [`Model::claim`], so a
+    /// conflicting request inserts nothing rather than erroring.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn request(
+        db: &DatabaseConnection,
+        job: &str,
+        now: DateTime<Utc>,
+    ) -> ModelResult<Option<Self>> {
+        if Self::queued(db, job).await?.is_some() {
+            return Ok(None);
+        }
+
+        let slot_at: DateTimeWithTimeZone = now.into();
+        let mut conflict = OnConflict::columns([job_runs::Column::Job, job_runs::Column::SlotAt]);
+        conflict.do_nothing();
+
+        let inserted = job_runs::Entity::insert(job_runs::ActiveModel {
+            job: Set(job.to_string()),
+            status: Set(Status::Queued.as_str().to_string()),
+            slot_at: Set(slot_at),
+            started_at: Set(now.into()),
+            detail: Set(Some("manual".to_string())),
+            ..Default::default()
+        })
+        .on_conflict(conflict)
+        .try_insert()
+        .exec(db)
+        .await?;
+
+        match inserted {
+            TryInsertResult::Inserted(_) => Ok(Some(Self::find_by_slot(db, job, slot_at).await?)),
+            TryInsertResult::Conflicted | TryInsertResult::Empty => Ok(None),
+        }
+    }
+
+    /// Transitions a queued row to [`RUNNING`], returning `false` when another runner took it.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn start_queued(
+        db: &DatabaseConnection,
+        id: i64,
+        now: DateTime<Utc>,
+    ) -> ModelResult<bool> {
+        let now: DateTimeWithTimeZone = now.into();
+        let result = job_runs::Entity::update_many()
+            .col_expr(
+                job_runs::Column::Status,
+                Expr::value(Status::Running.as_str()),
+            )
+            .col_expr(job_runs::Column::StartedAt, Expr::value(now))
+            .col_expr(job_runs::Column::UpdatedAt, Expr::value(now))
+            .filter(job_runs::Column::Id.eq(id))
+            .filter(job_runs::Column::Status.eq(QUEUED))
+            .exec(db)
+            .await?;
+        Ok(result.rows_affected == 1)
+    }
+
+    /// Deletes every queued row for `job`, returning how many were removed.
+    ///
+    /// Queued requests never ran, so they are not kept as history when backups are disabled.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn cancel_queued(db: &DatabaseConnection, job: &str) -> ModelResult<u64> {
+        let result = job_runs::Entity::delete_many()
+            .filter(job_runs::Column::Job.eq(job))
+            .filter(job_runs::Column::Status.eq(QUEUED))
+            .exec(db)
+            .await?;
+        Ok(result.rows_affected)
     }
 
     /// How long this run has been going, as of `now` — negative ages clamp to zero.

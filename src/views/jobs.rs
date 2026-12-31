@@ -107,7 +107,7 @@ impl JobSummaryView {
 pub struct RunRowView {
     /// The job the run belongs to.
     pub job: String,
-    /// `running`, `succeeded` or `failed`.
+    /// `queued`, `running`, `succeeded` or `failed`.
     pub status: String,
     /// The badge colour for that status.
     pub status_css: &'static str,
@@ -157,6 +157,7 @@ impl RunRowView {
 #[must_use]
 pub fn status_css(status: &str) -> &'static str {
     match status {
+        job_runs::QUEUED => "bg-violet-100 text-violet-800",
         job_runs::RUNNING => "bg-sky-100 text-sky-800",
         job_runs::SUCCEEDED => "bg-emerald-100 text-emerald-800",
         job_runs::FAILED => "bg-red-100 text-red-800",
@@ -209,6 +210,7 @@ mod tests {
     #[test]
     fn every_run_status_gets_its_own_badge_colour() {
         let css = [
+            status_css(job_runs::QUEUED),
             status_css(job_runs::RUNNING),
             status_css(job_runs::SUCCEEDED),
             status_css(job_runs::FAILED),

@@ -1,6 +1,8 @@
+use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
 use crate::{
+    backups::{BackupReading, FRESH_HOURS},
     captures::{CaptureActivity, DASHBOARD_WINDOW_HOURS},
     monitor::{DiskSample, SystemSample},
     views::system::{bytes, percent},
@@ -127,6 +129,74 @@ fn captures_status(activity: &CaptureActivity) -> StatusItemView {
     StatusItemView::new("Captures", level, &text)
 }
 
+/// The `Backup` tile: the live bucket reading's age against [`FRESH_HOURS`].
+fn backup_status(reading: &BackupReading, now: DateTime<Utc>) -> StatusItemView {
+    match reading {
+        BackupReading::Disabled => {
+            StatusItemView::new("Backup", StatusLevel::Unknown, "Backup is disabled")
+        }
+        BackupReading::Unconfigured => {
+            StatusItemView::new("Backup", StatusLevel::Unknown, "Backup is not configured")
+        }
+        BackupReading::Unavailable => StatusItemView::new(
+            "Backup",
+            StatusLevel::Unknown,
+            "Could not reach the backup bucket",
+        ),
+        BackupReading::Listed(summary) => {
+            let Some(latest) = summary.latest else {
+                return if summary.count == 0 {
+                    StatusItemView::new("Backup", StatusLevel::Problem, "No files backed up yet")
+                } else {
+                    StatusItemView::new(
+                        "Backup",
+                        StatusLevel::Unknown,
+                        "Could not read the latest backup time",
+                    )
+                };
+            };
+
+            let age = (now - latest).max(Duration::zero());
+            let level = if age > Duration::hours(FRESH_HOURS) {
+                StatusLevel::Problem
+            } else {
+                StatusLevel::Good
+            };
+            let noun = if summary.count == 1 { "file" } else { "files" };
+            StatusItemView::new(
+                "Backup",
+                level,
+                &format!(
+                    "{} {noun} backed up; latest {}",
+                    summary.count,
+                    age_label(age)
+                ),
+            )
+        }
+    }
+}
+
+/// A backup's age for the tile: minutes under an hour, hours under a day, then days.
+fn age_label(age: Duration) -> String {
+    let seconds = age.num_seconds().max(0);
+    if seconds < 60 {
+        return "just now".to_string();
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        let noun = if minutes == 1 { "minute" } else { "minutes" };
+        return format!("{minutes} {noun} ago");
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        let noun = if hours == 1 { "hour" } else { "hours" };
+        return format!("{hours} {noun} ago");
+    }
+    let days = hours / 24;
+    let noun = if days == 1 { "day" } else { "days" };
+    format!("{days} {noun} ago")
+}
+
 /// Everything `assets/views/dashboard/index.html` reads beyond the shell's
 /// `user`/`active` and the Live card's own `live` key (`crate::live`).
 #[derive(Debug, Serialize)]
@@ -136,21 +206,20 @@ pub struct DashboardView {
 
 impl DashboardView {
     /// The dashboard's tiles. `Captures` counts succeeded capture runs against the configured
-    /// schedule and `Disk` is the live reading from the shared monitor; `Backup` and `Reclaim`
-    /// still stand in for readings that are not wired up yet.
+    /// schedule, `Disk` is the live reading from the shared monitor, and `Backup` reads the
+    /// configured bucket; `Reclaim` still stands in for a reading that is not wired up yet.
     #[must_use]
-    pub fn new(sample: &SystemSample, captures: &CaptureActivity) -> Self {
+    pub fn new(
+        sample: &SystemSample,
+        captures: &CaptureActivity,
+        backup: &BackupReading,
+        now: DateTime<Utc>,
+    ) -> Self {
         Self {
             status: vec![
                 captures_status(captures),
                 disk_status(sample.disk.as_ref()),
-                // A stale backup is what a red tile looks like; the value stands in for a
-                // reading that would compare the last backup's age against a threshold.
-                StatusItemView::new(
-                    "Backup",
-                    StatusLevel::Problem,
-                    "Last backed up captures at 2026-09-26 03:00:00 UTC",
-                ),
+                backup_status(backup, now),
                 StatusItemView::new(
                     "Reclaim",
                     StatusLevel::Good,
@@ -292,5 +361,101 @@ mod tests {
         assert_eq!(item.name, "Captures");
         assert_eq!(item.status, "Unknown");
         assert_eq!(item.text, "3 captures in the last 24 hours");
+    }
+
+    fn instant(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .expect("the fixture instant should parse")
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn backup_status_names_disabled_unconfigured_and_unreachable_states() {
+        let now = instant("2026-09-27T12:00:00Z");
+
+        let disabled = backup_status(&BackupReading::Disabled, now);
+        assert_eq!(disabled.name, "Backup");
+        assert_eq!(disabled.status, "Unknown");
+        assert_eq!(disabled.text, "Backup is disabled");
+
+        let unconfigured = backup_status(&BackupReading::Unconfigured, now);
+        assert_eq!(unconfigured.status, "Unknown");
+        assert_eq!(unconfigured.text, "Backup is not configured");
+
+        let unavailable = backup_status(&BackupReading::Unavailable, now);
+        assert_eq!(unavailable.status, "Unknown");
+        assert_eq!(unavailable.text, "Could not reach the backup bucket");
+    }
+
+    #[test]
+    fn backup_status_problems_on_an_empty_bucket() {
+        let now = instant("2026-09-27T12:00:00Z");
+        let item = backup_status(
+            &BackupReading::Listed(crate::backups::BucketSummary {
+                count: 0,
+                latest: None,
+            }),
+            now,
+        );
+
+        assert_eq!(item.status, "Problem");
+        assert_eq!(item.text, "No files backed up yet");
+    }
+
+    #[test]
+    fn backup_status_is_unknown_when_the_latest_time_is_unreadable() {
+        let now = instant("2026-09-27T12:00:00Z");
+        let item = backup_status(
+            &BackupReading::Listed(crate::backups::BucketSummary {
+                count: 2,
+                latest: None,
+            }),
+            now,
+        );
+
+        assert_eq!(item.status, "Unknown");
+        assert_eq!(item.text, "Could not read the latest backup time");
+    }
+
+    #[test]
+    fn backup_status_stays_good_at_exactly_the_freshness_boundary() {
+        let now = instant("2026-09-27T12:00:00Z");
+        let item = backup_status(
+            &BackupReading::Listed(crate::backups::BucketSummary {
+                count: 1,
+                latest: Some(now - Duration::hours(FRESH_HOURS)),
+            }),
+            now,
+        );
+
+        assert_eq!(item.name, "Backup");
+        assert_eq!(item.status, "Good");
+        assert_eq!(item.text, "1 file backed up; latest 1 day ago");
+    }
+
+    #[test]
+    fn backup_status_problems_when_the_latest_is_older_than_a_day() {
+        let now = instant("2026-09-27T12:00:00Z");
+        let item = backup_status(
+            &BackupReading::Listed(crate::backups::BucketSummary {
+                count: 4,
+                latest: Some(now - Duration::hours(25)),
+            }),
+            now,
+        );
+
+        assert_eq!(item.status, "Problem");
+        assert_eq!(item.text, "4 files backed up; latest 1 day ago");
+    }
+
+    #[test]
+    fn backup_age_labels_use_minutes_hours_and_days() {
+        assert_eq!(age_label(Duration::seconds(59)), "just now");
+        assert_eq!(age_label(Duration::minutes(1)), "1 minute ago");
+        assert_eq!(age_label(Duration::minutes(59)), "59 minutes ago");
+        assert_eq!(age_label(Duration::hours(1)), "1 hour ago");
+        assert_eq!(age_label(Duration::hours(23)), "23 hours ago");
+        assert_eq!(age_label(Duration::hours(24)), "1 day ago");
+        assert_eq!(age_label(Duration::hours(49)), "2 days ago");
     }
 }
