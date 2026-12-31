@@ -54,9 +54,9 @@ Raspberry Pi's stock IMX708 file: `config/imx708.json` targets the VC4 pipeline
 used through Pi 4 (`"target": "bcm2835"`), and `config/imx708-pisp.json` targets
 Pi 5's PiSP pipeline (`"target": "pisp"`); the driver picks one from the device
 tree's compatible string. Both keep the stock exposure steps through 60 ms at
-4x gain, then extend shutter time to 48.8 s without raising gain past 4x, and
-raise the low-light auto-exposure target from 0.16 to 0.24 while 1000+ lux
-targets stay unchanged. Captures
+4x gain, then extend shutter time to 48.8 s before raising gain to the stock
+16x ceiling, and raise the low-light auto-exposure target from 0.16 to 0.24
+while 1000+ lux targets stay unchanged. Captures
 use the binned `2304x1296` IMX708 mode for better low-light sensitivity and
 smaller files, and no autofocus flags are passed because the all-sky camera has
 a fixed-focus M12 lens. `-n` hides the preview window but still runs the tool's
