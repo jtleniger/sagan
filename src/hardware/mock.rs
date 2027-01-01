@@ -6,28 +6,29 @@
 
 use std::{
     path::Path,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
 
 use async_trait::async_trait;
 
 use super::{
-    Camera, CaptureKind, EnvironmentSensor, Fan, HardwareError, Readings, MAX_SPEED_PERCENT,
+    Camera, CaptureKind, EnvironmentSensor, Fan, HardwareError, Readings, TemperatureSensor,
 };
 
-/// A [`Fan`] with no wire behind it: it remembers the duty it was last given, and starts stopped.
+/// A [`Fan`] with no wire behind it: it remembers the on/off state it was last given, and starts
+/// stopped.
 pub struct MockFan {
-    /// The commanded duty. An atomic, not a `Mutex`: `set_speed(&self)` needs no lock and the
+    /// The commanded state. An atomic, not a `Mutex`: `set_on(&self)` needs no lock and the
     /// trait object stays `Sync`.
-    speed: AtomicU8,
+    on: AtomicBool,
 }
 
 impl MockFan {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            speed: AtomicU8::new(0),
+            on: AtomicBool::new(false),
         }
     }
 }
@@ -40,16 +41,13 @@ impl Default for MockFan {
 
 #[async_trait]
 impl Fan for MockFan {
-    async fn set_speed(&self, percent: u8) -> Result<(), HardwareError> {
-        if percent > MAX_SPEED_PERCENT {
-            return Err(HardwareError::InvalidSpeed(percent));
-        }
-        self.speed.store(percent, Ordering::Relaxed);
+    async fn set_on(&self, on: bool) -> Result<(), HardwareError> {
+        self.on.store(on, Ordering::Relaxed);
         Ok(())
     }
 
-    async fn speed(&self) -> Result<u8, HardwareError> {
-        Ok(self.speed.load(Ordering::Relaxed))
+    async fn is_on(&self) -> Result<bool, HardwareError> {
+        Ok(self.on.load(Ordering::Relaxed))
     }
 }
 
@@ -88,6 +86,44 @@ impl EnvironmentSensor for MockEnvironmentSensor {
             taken_at_ms: chrono::Utc::now().timestamp_millis(),
         })
     }
+}
+
+/// A [`TemperatureSensor`] with no `SoC` behind it.
+///
+/// It reports a plausible `SoC` temperature that swings across the default 50/45 °C hysteresis band
+/// on a slow sine of the time since the process started, so the dev server and System page show
+/// the fan controller changing state rather than a constant.
+pub struct MockSoCTemperature {
+    started: Instant,
+}
+
+impl MockSoCTemperature {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Default for MockSoCTemperature {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl TemperatureSensor for MockSoCTemperature {
+    async fn celsius(&self) -> Result<f32, HardwareError> {
+        Ok(simulated_soc_celsius(self.started.elapsed().as_secs_f32()))
+    }
+}
+
+/// The simulated `SoC` temperature at `elapsed_s` seconds after the process started:
+/// 41.5..=53.5 °C, with a period of roughly 126 s. Pure, so its range is unit-tested without a
+/// clock; `simulated_soc_celsius(0.0)` is exactly `47.5`.
+fn simulated_soc_celsius(elapsed_s: f32) -> f32 {
+    6.0f32.mul_add((elapsed_s / 20.0).sin(), 47.5)
 }
 
 /// The simulated `(celsius, humidity_percent, pressure_hpa)` at `elapsed_s` seconds after the
@@ -157,31 +193,34 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn fan_starts_stopped_and_remembers_the_duty_it_was_given() {
+    async fn fan_starts_off_and_remembers_the_state_it_was_given() {
         let fan = MockFan::new();
-        assert_eq!(fan.speed().await.expect("a mock fan always reads"), 0);
+        assert!(!fan.is_on().await.expect("a mock fan always reads"));
 
-        fan.set_speed(60).await.expect("60% is in range");
-        assert_eq!(fan.speed().await.expect("a mock fan always reads"), 60);
+        fan.set_on(true).await.expect("the mock fan switches on");
+        assert!(fan.is_on().await.expect("a mock fan always reads"));
 
-        fan.set_speed(0).await.expect("0% is in range");
-        assert_eq!(fan.speed().await.expect("a mock fan always reads"), 0);
+        fan.set_on(false).await.expect("the mock fan switches off");
+        assert!(!fan.is_on().await.expect("a mock fan always reads"));
+    }
+
+    #[test]
+    fn simulated_soc_temperature_swings_across_the_default_band() {
+        assert!((simulated_soc_celsius(0.0) - 47.5).abs() < f32::EPSILON);
+
+        for step in 0..=720u16 {
+            let celsius = simulated_soc_celsius(f32::from(step));
+            assert!((41.5..=53.5).contains(&celsius), "celsius {celsius}");
+        }
     }
 
     #[tokio::test]
-    async fn fan_rejects_a_duty_above_full_scale() {
-        let fan = MockFan::new();
-        fan.set_speed(40).await.expect("40% is in range");
-
-        assert_eq!(
-            fan.set_speed(101).await,
-            Err(HardwareError::InvalidSpeed(101))
-        );
-        assert_eq!(
-            fan.speed().await.expect("a mock fan always reads"),
-            40,
-            "a rejected duty must not change the one the fan is running"
-        );
+    async fn soc_temperature_reads_in_the_simulated_range() {
+        let celsius = MockSoCTemperature::new()
+            .celsius()
+            .await
+            .expect("the mock SoC always reads");
+        assert!((41.5..=53.5).contains(&celsius), "celsius {celsius}");
     }
 
     #[test]

@@ -159,6 +159,14 @@ auth:
 settings:
   hardware:
     driver: auto
+    fan:
+      # BCM GPIO wired to the low-side transistor; high switches the fan on.
+      gpio_pin: 17
+      # Hysteresis: on at or above 50.0 °C, off at or below 45.0 °C.
+      turn_on_celsius: 50.0
+      turn_off_celsius: 45.0
+      # How often the server process re-evaluates the fan, in seconds.
+      poll_seconds: 5
   capture:
     # Where the capture job writes the camera's JPEGs. Relative paths resolve against the
     # process working directory; the directory is created when it is missing.

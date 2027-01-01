@@ -59,6 +59,41 @@ impl Hooks for App {
         Ok(ctx)
     }
 
+    /// Runs the fan controller once at startup, then keeps it sampling in the server process.
+    ///
+    /// The loop lives here, not in a scheduler child: a GPIO character-device request must stay
+    /// open for as long as the fan is controlled, and scheduler ticks are separate short-lived
+    /// processes. `cargo loco task` paths call `after_context` but not `before_run`, so a probe
+    /// or periodic job never starts a second controller. Tests tick once but do not spawn a
+    /// background loop.
+    async fn before_run(ctx: &AppContext) -> Result<()> {
+        let hardware = Hardware::of(ctx)?;
+
+        if let Err(err) = hardware.tick_fan().await {
+            tracing::warn!(error = %err, "initial fan control tick failed");
+        }
+
+        if matches!(ctx.environment, Environment::Test) {
+            return Ok(());
+        }
+
+        let hardware = Arc::clone(&hardware);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(hardware.fan_poll_interval());
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // The first interval tick fires immediately; the startup tick above already ran.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                if let Err(err) = hardware.tick_fan().await {
+                    tracing::warn!(error = %err, "fan control tick failed");
+                }
+            }
+        });
+
+        Ok(())
+    }
+
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
         Ok(vec![Box::new(
             initializers::view_engine::ViewEngineInitializer,

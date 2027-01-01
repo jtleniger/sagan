@@ -1,7 +1,7 @@
 //! `cargo loco task hardware_check` — probe the Pi subsystems without a browser.
 //!
-//! One sensor reading, a fan duty that is set and read back, and one camera frame written to a
-//! directory the operator can look in.
+//! One `SoC` temperature reading, one BME280 reading, a fan toggled on and read back, and one
+//! camera frame written to a directory the operator can look in.
 
 use std::path::PathBuf;
 
@@ -9,12 +9,8 @@ use loco_rs::prelude::*;
 
 use crate::{
     camera_lock::CameraLock,
-    hardware::{CaptureKind, Hardware, HardwareError, MAX_SPEED_PERCENT},
+    hardware::{CaptureKind, Hardware, HardwareError},
 };
-
-/// The duty the fan is put at while probing: audible on a real fan, and the read-back below is
-/// asserted to match it.
-const PROBE_SPEED_PERCENT: u8 = MAX_SPEED_PERCENT / 2;
 
 pub struct HardwareCheck;
 
@@ -23,8 +19,8 @@ impl Task for HardwareCheck {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "hardware_check".to_string(),
-            detail: "Probe the Pi subsystems: one sensor reading, the fan set and read back, one \
-                     camera frame. Usage: cargo loco task hardware_check dir:target"
+            detail: "Probe the Pi subsystems: SoC and BME280 readings, the fan switched on and \
+                     read back, one camera frame. Usage: cargo loco task hardware_check dir:target"
                 .to_string(),
         }
     }
@@ -36,6 +32,14 @@ impl Task for HardwareCheck {
         // attached, and the probe still exits 0. Anything else means hardware that should have
         // answered did not, and the task fails with the reasons.
         let mut failures: Vec<String> = Vec::new();
+
+        match hardware.temperature.celsius().await {
+            Ok(celsius) => tracing::info!(celsius, "SoC temperature"),
+            Err(HardwareError::Unavailable) => {
+                tracing::warn!("no SoC temperature sensor on this host");
+            }
+            Err(err) => failures.push(format!("temperature: {err}")),
+        }
 
         match hardware.environment.readings().await {
             Ok(reading) => tracing::info!(
@@ -50,16 +54,22 @@ impl Task for HardwareCheck {
             Err(err) => failures.push(format!("sensor: {err}")),
         }
 
-        match hardware.fan.set_speed(PROBE_SPEED_PERCENT).await {
-            Ok(()) => match hardware.fan.speed().await {
-                Ok(actual) if actual == PROBE_SPEED_PERCENT => {
-                    tracing::info!(percent = actual, "fan speed set and read back");
+        match hardware.fan.is_on().await {
+            Ok(previous) => {
+                match hardware.fan.set_on(true).await {
+                    Ok(()) => match hardware.fan.is_on().await {
+                        Ok(true) => tracing::info!("fan switched on and read back"),
+                        Ok(false) => {
+                            failures.push("fan: set on but read back off".to_string());
+                        }
+                        Err(err) => failures.push(format!("fan: {err}")),
+                    },
+                    Err(err) => failures.push(format!("fan: {err}")),
                 }
-                Ok(actual) => failures.push(format!(
-                    "fan: set {PROBE_SPEED_PERCENT}% but read back {actual}%"
-                )),
-                Err(err) => failures.push(format!("fan: {err}")),
-            },
+                if let Err(err) = hardware.fan.set_on(previous).await {
+                    failures.push(format!("fan restore: {err}"));
+                }
+            }
             Err(err) => failures.push(format!("fan: {err}")),
         }
 

@@ -115,6 +115,11 @@ settings:
   hardware:
     # Tests must never touch the real camera, even when they run on a Pi build.
     driver: mock
+    fan:
+      gpio_pin: 17
+      turn_on_celsius: 50.0
+      turn_off_celsius: 45.0
+      poll_seconds: 5
   capture:
     # Mirrors `logger.file_appender.dir` above: a test run must never write into the
     # repository's own `captures/`, so the capture directory is under `target/`.

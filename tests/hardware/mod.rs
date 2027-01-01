@@ -4,7 +4,7 @@
 use loco_rs::testing::prelude::*;
 use sagan::{
     app::App,
-    hardware::{CaptureKind, Hardware, MAX_SPEED_PERCENT},
+    hardware::{CaptureKind, Hardware},
 };
 use serial_test::serial;
 
@@ -14,14 +14,28 @@ async fn boot_registers_a_bundle_the_pages_can_drive() {
     let boot = boot_test::<App>().await.expect("the app should boot");
     let hardware = Hardware::of(&boot.app_context).expect("after_context must register the bundle");
 
-    // The fan round-trips a duty; a real PWM fan would not, which is why this test is only
-    // meaningful on a host without one.
+    assert_eq!(hardware.source(), "mock");
+
+    // The mock fan is on/off only: it round-trips the switch state.
     hardware
         .fan
-        .set_speed(MAX_SPEED_PERCENT / 2)
+        .set_on(true)
         .await
-        .expect("the mock fan accepts a duty in range");
-    assert_eq!(hardware.fan.speed().await.expect("read back"), 50);
+        .expect("the mock fan switches on");
+    assert!(hardware.fan.is_on().await.expect("read back"));
+    hardware
+        .fan
+        .set_on(false)
+        .await
+        .expect("the mock fan switches off");
+    assert!(!hardware.fan.is_on().await.expect("read back"));
+
+    let celsius = hardware
+        .temperature
+        .celsius()
+        .await
+        .expect("the mock SoC temperature always reads");
+    assert!((41.5..=53.5).contains(&celsius), "celsius {celsius}");
 
     let reading = hardware
         .environment

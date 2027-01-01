@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::{
+    fan::{Decision, FanControlStatus, Phase, ALGORITHM_NAME},
     hardware::Readings,
     monitor::{DiskSample, SystemInfo, SystemSample, TempSample},
 };
@@ -83,17 +84,57 @@ pub struct TempView {
     pub celsius_label: String,
 }
 
-/// The fan's commanded duty as the page shows it.
+/// The fan controller's current state as the System page shows it.
 #[derive(Debug, Serialize)]
 pub struct FanView {
-    /// `60%`.
-    pub speed_label: String,
+    /// Whether the fan output is currently on.
+    pub on: bool,
+    /// `On` or `Off`.
+    pub state_label: String,
+    /// `47.5 °C`.
+    pub temperature_label: String,
+    /// The control law, e.g. `Hysteresis`.
+    pub algorithm_label: String,
+    /// `Idle`, `Holding off`, `Cooling`, or `Holding on`.
+    pub control_state_label: String,
+    /// What the latest evaluation decided, with the threshold that triggered it.
+    pub decision_label: String,
+    /// `On at 50.0 °C / Off at 45.0 °C`.
+    pub thresholds_label: String,
+    /// `pi` or `mock`.
+    pub source_label: String,
 }
 
-impl From<u8> for FanView {
-    fn from(speed_percent: u8) -> Self {
+impl FanView {
+    /// Builds the page's view from the controller's latest snapshot and the hardware source.
+    #[must_use]
+    pub fn from_status(status: &FanControlStatus, source: &str) -> Self {
+        let temperature = round1(status.temperature_celsius);
+        let turn_on = round1(status.thresholds.turn_on_celsius);
+        let turn_off = round1(status.thresholds.turn_off_celsius);
+        let state_label = if status.fan_on { "On" } else { "Off" };
+        let control_state_label = match status.phase {
+            Phase::Idle => "Idle",
+            Phase::HoldingOff => "Holding off",
+            Phase::Cooling => "Cooling",
+            Phase::HoldingOn => "Holding on",
+        };
+        let decision_label = match status.decision {
+            Decision::TurnOn => format!("Turned on: reached {turn_on:.1} °C"),
+            Decision::TurnOff => format!("Turned off: dropped to {turn_off:.1} °C"),
+            Decision::HeldOn => format!("Held on: above {turn_off:.1} °C"),
+            Decision::HeldOff => format!("Held off: below {turn_on:.1} °C"),
+        };
+
         Self {
-            speed_label: format!("{speed_percent}%"),
+            on: status.fan_on,
+            state_label: state_label.to_string(),
+            temperature_label: format!("{temperature:.1} °C"),
+            algorithm_label: ALGORITHM_NAME.to_string(),
+            control_state_label: control_state_label.to_string(),
+            decision_label,
+            thresholds_label: format!("On at {turn_on:.1} °C / Off at {turn_off:.1} °C"),
+            source_label: source.to_string(),
         }
     }
 }
@@ -253,8 +294,23 @@ mod tests {
 
     #[test]
     fn hardware_views_round_the_labels_the_page_shows() {
-        assert_eq!(FanView::from(0).speed_label, "0%");
-        assert_eq!(FanView::from(60).speed_label, "60%");
+        let status = FanControlStatus {
+            temperature_celsius: 47.54,
+            fan_on: false,
+            phase: Phase::HoldingOff,
+            decision: Decision::HeldOff,
+            thresholds: crate::fan::Hysteresis::new(50.0, 45.0)
+                .expect("50/45 is a valid hysteresis band"),
+        };
+        let fan = FanView::from_status(&status, "mock");
+        assert!(!fan.on);
+        assert_eq!(fan.state_label, "Off");
+        assert_eq!(fan.temperature_label, "47.5 °C");
+        assert_eq!(fan.algorithm_label, "Hysteresis");
+        assert_eq!(fan.control_state_label, "Holding off");
+        assert_eq!(fan.decision_label, "Held off: below 50.0 °C");
+        assert_eq!(fan.thresholds_label, "On at 50.0 °C / Off at 45.0 °C");
+        assert_eq!(fan.source_label, "mock");
 
         let environment = EnvironmentView::from(Readings {
             celsius: 22.0,

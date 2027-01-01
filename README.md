@@ -24,8 +24,9 @@ enough to sign in:
 
 ## Hardware
 
-The Raspberry Pi subsystems live behind the traits in `src/hardware/`. They are a
-PWM case fan, an I2C BME280, and the camera. Every host gets a bundle at boot.
+The Raspberry Pi subsystems live behind the traits in `src/hardware/`. They are an
+on/off case fan on GPIO17 (active-high low-side transistor, no PWM), the SoC
+temperature input, an I2C BME280, and the camera. Every host gets a bundle at boot.
 The `settings.hardware.driver` value in `config/<env>.yaml` selects the bundle:
 
 |Value|Meaning|
@@ -36,9 +37,22 @@ The `settings.hardware.driver` value in `config/<env>.yaml` selects the bundle:
 
 The mock is compiled for every host. Laptops and CI run the mock. A Linux build
 for aarch64 or arm (the Pi targets in `scripts/deploy.sh`) has the Pi camera
-driver in `src/hardware/pi.rs`; the fan and environment sensor drivers are not
-written yet, so those two stay on the mock in the Pi bundle. If a build has no Pi
-drivers, `driver: pi` fails the boot instead of silently driving nothing.
+driver in `src/hardware/pi.rs`, the GPIO fan driver in `pi_fan.rs` (using the
+`gpiocdev` character-device crate), and the sysfs SoC temperature reader in
+`pi_temp.rs`. The environment sensor driver is not written yet, so the BME280
+stays on the mock in the Pi bundle. If a build has no Pi drivers, `driver: pi`
+fails the boot instead of silently driving nothing.
+
+The fan controller lives in `src/fan.rs`. It reads the SoC temperature
+(`cpu_thermal temp1` / the CPU thermal zone on a Pi, and a simulated 41.5–53.5 °C
+sine on the mock), switches the fan on at or above `turn_on_celsius` (default
+50.0 °C), and switches it off at or below `turn_off_celsius` (default 45.0 °C).
+Between the thresholds the current state is held, so the fan does not flap.
+`settings.hardware.fan` sets the GPIO pin (default 17), thresholds, and poll
+interval (default 5 s). `App::before_run` runs one evaluation at startup and keeps
+sampling in the server process; this keeps the GPIO line request open for the
+life of the controller, which the kernel requires before it guarantees the output
+state. Tests exercise the controller but do not spawn the sampling loop.
 
 The Pi camera driver runs the still-capture tool that Raspberry Pi OS ships —
 `rpicam-still` on Bookworm and later, falling back to `libcamera-still` and the
@@ -80,13 +94,16 @@ To probe what the running build has without a browser, run:
 cargo loco task hardware_check            # frames land in target/, override with dir:/tmp
 ```
 
-The command reads the BME280, sets the fan to half duty, and reads it back. It
-writes one capture. The command reports a subsystem that the host does not have,
-and the exit status stays 0.
+The command reads the SoC temperature and BME280, switches the fan on and reads it
+back, restores its previous state, and writes one capture. It reports a subsystem
+that the host does not have, and the exit status stays 0. The running service owns
+the GPIO line while its fan loop is active, so stop the service before probing the
+fan with this task on a Pi.
 
-The Hardware card on the `/system` page shows the commanded duty of the fan and
-the humidity and pressure from the sensor. It refreshes with the rest of the live
-panel.
+The Hardware card on the `/system` page shows the fan state, SoC temperature,
+algorithm, control state, last decision, thresholds, input source (`pi` or
+`mock`), and the humidity and pressure from the BME280. It refreshes with the rest
+of the live panel.
 
 ## Captures and periodic jobs
 
