@@ -141,14 +141,23 @@ async fn metrics_returns_a_pollable_fragment() {
             "expected the next poll's trigger, got: {body}"
         );
 
-        // The hardware card is rendered from the mock bundle: the fan's commanded duty (nothing
-        // has driven it, so it starts stopped) and the sensor's humidity/pressure. The humidity
-        // and pressure values drift on the mock's slow sine, so their exact reading is asserted
-        // in `views::system`'s unit test; here it is enough that the rows are populated.
+        // The hardware card is rendered from the mock bundle: the fan controller's start-up
+        // evaluation, its SoC temperature input, and the ambient sensor. The temperature and
+        // humidity drift on the mock's slow sines, so their exact values are asserted in
+        // `views::system`'s unit test; here the smoke test only ensures every field is presented.
         for expected in [
-            "Fan speed",
-            // The row's value, not a `0%` inside a core's `0.0%` label.
-            ">0%</dd>",
+            "Fan control",
+            "Fan state",
+            "SoC temperature",
+            "°C</dd>",
+            "Algorithm",
+            "Hysteresis",
+            "Control state",
+            "Last decision",
+            "Thresholds",
+            "On at 50.0 °C / Off at 45.0 °C",
+            "Input source",
+            ">mock</dd>",
             "Humidity",
             "%</dd>",
             "Pressure",
@@ -159,6 +168,10 @@ async fn metrics_returns_a_pollable_fragment() {
                 "expected {expected:?} in the hardware card, got: {body}"
             );
         }
+        assert!(
+            body.contains(">On</dd>") || body.contains(">Off</dd>"),
+            "expected a rendered fan state, got: {body}"
+        );
 
         // The panel's heading is not the reading: the disk must be in the payload the page
         // carries, measured from this host.

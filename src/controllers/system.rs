@@ -15,7 +15,9 @@ async fn hardware(ctx: &AppContext) -> Result<HardwareView> {
     let hardware = Hardware::of(ctx)?;
 
     Ok(HardwareView {
-        fan: hardware.fan.speed().await.ok().map(FanView::from),
+        fan: hardware
+            .fan_status()
+            .map(|status| FanView::from_status(&status, hardware.source())),
         environment: hardware
             .environment
             .readings()

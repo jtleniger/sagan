@@ -268,7 +268,16 @@ fn renders_system_page_with_metrics_and_chart_payload() {
                 "sample": sample,
                 "sample_json": sample_json,
                 "hardware": {
-                    "fan": {"speed_label": "60%"},
+                    "fan": {
+                        "on": true,
+                        "state_label": "On",
+                        "temperature_label": "47.5 °C",
+                        "algorithm_label": "Hysteresis",
+                        "control_state_label": "Cooling",
+                        "decision_label": "Held on: above 45.0 °C",
+                        "thresholds_label": "On at 50.0 °C / Off at 45.0 °C",
+                        "source_label": "mock"
+                    },
                     "environment": {
                         "humidity_label": "45.0%",
                         "pressure_label": "1013.0 hPa"
@@ -290,9 +299,22 @@ fn renders_system_page_with_metrics_and_chart_payload() {
         "coretemp Package id 0",
         "6.9 GiB available · / (ext4)",
         "24.0 GiB",
-        // The hardware card: the fan's commanded duty and the ambient reading.
-        "Fan speed",
-        "60%",
+        // The hardware card: the fan controller's state and the ambient reading.
+        "Fan control",
+        "Fan state",
+        ">On</dd>",
+        "SoC temperature",
+        "47.5 °C",
+        "Algorithm",
+        "Hysteresis",
+        "Control state",
+        "Cooling",
+        "Last decision",
+        "Held on: above 45.0 °C",
+        "Thresholds",
+        "On at 50.0 °C / Off at 45.0 °C",
+        "Input source",
+        ">mock</dd>",
         "Humidity",
         "45.0%",
         "Pressure",
